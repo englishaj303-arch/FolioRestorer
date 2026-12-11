@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="folio-token" content="__TOKEN__">
+  <title>FolioRestorer</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <header class="topbar">
+    <h1>FolioRestorer <small>čištění skenů starých tisků</small> <small id="verze" class="verze"></small></h1>
+    <button id="btn-konec" class="ghost" type="button">Ukončit program</button>
+  </header>
+
+  <main class="layout">
+    <!-- LEVÝ PANEL: vstupy a pořadí stránek -->
+    <aside class="panel panel-strany">
+      <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="Nahrání vstupních souborů">
+        <p><strong>Přetáhněte sem PDF, obrázky nebo složku</strong></p>
+        <p class="muted">PDF, JPG, PNG, TIFF, BMP, WebP</p>
+        <div class="row">
+          <button id="btn-soubory" type="button">Přidat soubory…</button>
+          <button id="btn-slozka" type="button">Přidat složku…</button>
+        </div>
+        <input type="file" id="in-soubory" multiple hidden
+               accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.bmp,.webp">
+        <input type="file" id="in-slozka" webkitdirectory hidden>
+      </div>
+      <div id="nahravani" class="status multiline" role="status" aria-live="polite" hidden></div>
+
+      <div class="strany-hlava">
+        <strong>Stránky</strong>
+        <span id="pocet-stran" class="muted">Žádné stránky</span>
+      </div>
+      <div class="strany-nastroje" role="toolbar" aria-label="Nástroje seznamu stránek">
+        <button id="btn-mini-mensi" class="ikona" type="button" title="Zmenšit náhledy" aria-label="Zmenšit náhledy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5M7.5 10h5"/></svg></button>
+        <button id="btn-mini-vetsi" class="ikona" type="button" title="Zvětšit náhledy" aria-label="Zvětšit náhledy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5M7.5 10h5M10 7.5v5"/></svg></button>
+        <span class="oddelovac" aria-hidden="true"></span>
+        <button id="btn-seznam-otocit-l" class="ikona" type="button" title="Otočit vybrané stránky o 90° doleva" aria-label="Otočit doleva"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4.5h4.5"/></svg></button>
+        <button id="btn-seznam-otocit-p" class="ikona" type="button" title="Otočit vybrané stránky o 90° doprava" aria-label="Otočit doprava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v4.5h-4.5"/></svg></button>
+        <span class="oddelovac" aria-hidden="true"></span>
+        <button id="btn-smazat-vybrane" class="ikona" type="button" title="Odebrat vybrané stránky (Delete)" aria-label="Odebrat vybrané stránky" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5"/></svg></button>
+        <button id="btn-vymazat" class="ikona" type="button" title="Vymazat všechny stránky" aria-label="Vymazat všechny stránky" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg></button>
+      </div>
+      <p id="napoveda-seznam" class="muted maly napoveda-seznam" hidden>Pořadí změníte přetažením. Ctrl / Shift + klik vybírá více stránek, Ctrl + A vybere vše.</p>
+      <ul id="seznam-stran" class="pages" role="listbox" aria-label="Stránky" aria-multiselectable="true"></ul>
+    </aside>
+
+    <!-- STŘED: náhled -->
+    <section class="stred">
+      <div class="toolbar">
+        <div class="pager">
+          <button id="btn-prev" type="button" title="Předchozí stránka (←)">◀</button>
+          <input type="range" id="sl-strana" min="1" max="1" value="1" aria-label="Stránka">
+          <button id="btn-next" type="button" title="Další stránka (→)">▶</button>
+          <span id="lbl-strana" class="muted">–</span>
+        </div>
+        <div id="seg-list" class="seg" hidden>
+          <button type="button" data-list="0" class="on" aria-pressed="true">Levý list</button>
+          <button type="button" data-list="1" aria-pressed="false">Pravý list</button>
+        </div>
+        <label class="chk"><input type="checkbox" id="chk-zoom"> Skutečná velikost</label>
+      </div>
+
+      <div class="toolbar nastroje" id="nastroje-strany">
+        <span class="muted maly">Tato stránka:</span>
+        <button id="btn-nedelit" type="button" class="tg" title="Dvoustranu nerozdělovat (mapy, rytiny přes obě strany)">Nedělit dvoustranu</button>
+        <button id="btn-original" type="button" class="tg" title="Stránku nečistit, jen zařadit (barevná obálka, předsádka)">Bez čištění</button>
+        <button id="btn-puvodni-ilustrace" type="button" class="tg" title="Text vyčistit, ale ilustrace na této stránce nechat v původním stavu (když se šetrné čištění nepovedlo)">Původní ilustrace</button>
+        <button id="btn-otocit-l" type="button" title="Otočit o 90° doleva">⟲ 90°</button>
+        <button id="btn-otocit-p" type="button" title="Otočit o 90° doprava">⟳ 90°</button>
+        <span id="lbl-otoceni" class="muted maly"></span>
+        <span class="oddelovac"></span>
+        <button id="btn-retus" type="button" class="tg" title="Retušovací štětec: přetáhněte myší přes skvrnu nebo razítko">Retuš</button>
+        <label class="maly retus-ovl" id="retus-ovl" hidden>Štětec
+          <input type="range" id="sl-stetec" min="1" max="15" value="4" aria-label="Velikost štětce">
+          <output id="out-stetec">4</output></label>
+        <button id="btn-retus-zpet" type="button" hidden>Zpět</button>
+        <button id="btn-retus-smazat" type="button" hidden>Smazat retuš</button>
+        <button id="btn-retus-hotovo" type="button" class="primary" hidden title="Ukončit režim retuše (klávesa Esc) a vrátit se k porovnání PŘED / PO">Hotovo (Esc)</button>
+      </div>
+
+      <div id="viewer" class="viewer">
+        <div id="nahled-prazdny" class="empty">Nahrajte PDF nebo obrázky v levém panelu pro zobrazení náhledu.</div>
+        <div id="cmp" class="cmp" hidden>
+          <img id="img-po" alt="Vyčištěná stránka (PO)" draggable="false">
+          <img id="img-pred" alt="Originál (PŘED)" draggable="false">
+          <div class="delic"></div>
+          <span class="tag l">PŘED</span><span class="tag r">PO</span>
+          <canvas id="cv-retus" aria-label="Plátno retuše"></canvas>
+        </div>
+        <div id="nahled-busy" class="busy" hidden>Počítám náhled…</div>
+      </div>
+      <div id="stat" class="stat">Tip: táhněte myší po náhledu pro posun dělicí čáry PŘED / PO.</div>
+    </section>
+
+    <!-- PRAVÝ PANEL: parametry + export -->
+    <aside class="panel">
+      <fieldset>
+        <legend>Předvolba</legend>
+        <select id="sel-preset" aria-label="Předvolba"></select>
+        <div class="row2">
+          <button id="btn-preset-uloz" type="button">Uložit jako…</button>
+          <button id="btn-preset-smaz" type="button" disabled>Smazat</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>1. Zažloutnutí a pozadí papíru</legend>
+        <label class="sl"><span>Síla odžloutnutí</span><output></output>
+          <input type="range" id="sl-odzlouteni" min="0" max="100" value="90" data-jednotka=" %"></label>
+        <label class="sl"><span>Cílový jas papíru</span><output></output>
+          <input type="range" id="sl-jas" min="210" max="255" value="248" data-jednotka=""></label>
+        <label class="sl" title="Zvětšete při velkých tmavých skvrnách nebo velkém písmu, zmenšete při nerovnoměrném osvětlení"><span>Velikost jádra pozadí <small>(při 250 DPI)</small></span><output></output>
+          <input type="range" id="sl-jadro" min="21" max="101" step="2" value="51" data-jednotka=" px"></label>
+        <p class="napoveda">Větší hodnota lépe zvládne velké tmavé skvrny a velké písmo, menší hodnota vyrovná nerovnoměrné osvětlení.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. Prosvítání z rubu</legend>
+        <label class="sl"><span>Síla potlačení duchů</span><output></output>
+          <input type="range" id="sl-bleed" min="0" max="100" value="85" data-jednotka=" %"></label>
+        <label class="sl"><span>Citlivost (jasový práh)</span><output></output>
+          <input type="range" id="sl-prah" min="130" max="220" value="175" data-jednotka=""></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>3. Ilustrace a rytiny</legend>
+        <label class="sl" title="0 % = ilustrace zůstanou s původními barvami (jen s upraveným jasem papíru); vyšší hodnota šetrně zesvětlí zažloutlý papír uvnitř obrázku, aniž by poškodila šrafování a sytě vybarvené plochy"><span>Šetrné čištění ilustrací</span><output></output>
+          <input type="range" id="sl-ilustrace" min="0" max="100" value="40" data-jednotka=" %"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>4. Geometrie a barevný režim</legend>
+        <label class="chk"><input type="checkbox" id="chk-dvoustrany" checked> Automaticky dělit dvoustrany</label>
+        <label class="chk"><input type="checkbox" id="chk-orez"> Odříznout černé okraje skeneru</label>
+        <label class="chk" title="U stran vyfocených pod úhlem narovná perspektivu a zvlněné či natočené řádky (prohnutí u vazby). Rovné skeny nechává beze změny."><input type="checkbox" id="chk-narovnat" checked> Narovnat fotografované strany</label>
+        <label class="chk"><input type="checkbox" id="chk-deskew" checked> Srovnat náklon (deskew)</label>
+        <label class="chk"><input type="checkbox" id="chk-cernobile"> Černobílý výstup (stupně šedi)</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>5. Export do PDF</legend>
+        <div class="grid2">
+          <label>Výstupní DPI <input type="number" id="in-dpi" min="72" max="600" value="250"></label>
+          <label>Kvalita JPEG <input type="number" id="in-kvalita" min="50" max="98" value="88"></label>
+        </div>
+        <label class="chk"><input type="checkbox" id="chk-sjednotit"> Sjednotit rozměr všech stránek</label>
+        <label class="blk">Název díla <input type="text" id="in-nazev-dila" maxlength="200" autocomplete="off"></label>
+        <div class="grid2">
+          <label>Autor <input type="text" id="in-autor" maxlength="200" autocomplete="off"></label>
+          <label>Rok vydání <input type="text" id="in-rok" maxlength="30" autocomplete="off"></label>
+        </div>
+        <div id="ocr-blok" hidden>
+          <label class="chk"><input type="checkbox" id="chk-ocr"> Přidat textovou vrstvu (OCR)</label>
+          <div id="ocr-jazyky" class="jazyky" hidden></div>
+        </div>
+        <p id="ocr-neni" class="muted maly" hidden>OCR není dostupné: Tesseract není nainstalovaný.</p>
+        <label class="blk">Název souboru
+          <input type="text" id="in-nazev" autocomplete="off" value="vycistena_kniha.pdf" maxlength="120"></label>
+      </fieldset>
+
+      <button id="btn-vychozi" class="link" type="button">Obnovit výchozí nastavení</button>
+
+      <div class="export-akce">
+        <div id="export-stav" class="status" role="status" aria-live="polite" hidden></div>
+        <progress id="pg" max="100" value="0" hidden></progress>
+        <details id="varovani" hidden><summary></summary><ul></ul></details>
+        <button id="btn-stahnout" class="primary" type="button" hidden>Stáhnout PDF</button>
+        <button id="btn-export" class="primary" type="button" disabled>Exportovat do PDF</button>
+        <button id="btn-zrusit" type="button" hidden>Zrušit export</button>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="dlg" aria-labelledby="dlg-text">
+    <p id="dlg-text"></p>
+    <input type="text" id="dlg-input" maxlength="60" autocomplete="off" hidden aria-label="Zadejte hodnotu">
+    <div class="dlg-akce">
+      <button type="button" id="dlg-zrusit">Zrušit</button>
+      <button type="button" id="dlg-ok" class="primary">OK</button>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,116 @@
+FolioRestorer - webové rozhraní (verze 1.7)
+===========================================
+
+  Číslo verze je vidět v záhlaví okna a po spuštění v konzoli; přehled změn je
+  v souboru CHANGELOG.txt.
+
+Co to je
+  Program na čištění skenů starých tisků (odstranění žloutnutí, prosvítání
+  z rubu, narovnání náklonu, dělení dvoustran) a skládání do PDF. Ovládá se
+  v okně prohlížeče, ale VŠE se zpracovává přímo na vašem počítači. Žádná data
+  se neposílají na internet; server poslouchá jen na adrese 127.0.0.1.
+
+Požadavky
+  Python 3.10 nebo novější (https://www.python.org/downloads/).
+  Na Windows při instalaci zaškrtněte "Add python.exe to PATH".
+  Volitelně Tesseract OCR (viz níže) pro prohledávatelné PDF.
+
+Spuštění
+  Windows:        dvojklik na start.bat
+  Linux / macOS:  ./start.sh   (případně: bash start.sh)
+
+  Při PRVNÍM spuštění se do složky .venv nainstalují potřebné knihovny
+  (vyžaduje internet, trvá několik minut). Změní-li se soubor requirements.txt,
+  spouštěč sám doinstaluje, co chybí. Verze knihoven jsou omezené na rozsahy
+  v requirements.txt, takže nová hlavní verze se nenainstaluje bez vašeho vědomí. Po startu se otevře prohlížeč na
+  http://127.0.0.1:8765/ (je-li port obsazený, použije se nejbližší volný;
+  číslo uvidíte v adresním řádku i v okně konzole)
+
+Použití
+  1. Přetáhněte do okna PDF, obrázky nebo celou složku se skeny
+     (nebo použijte tlačítka "Přidat soubory" / "Přidat složku").
+  2. Panel "Stránky" vlevo ukazuje náhledy s čísly (vybraná stránka má červený
+     rámeček). Ikonami nad seznamem změníte velikost náhledů, otočíte vybrané
+     stránky nebo je odeberete. Pořadí změníte přetažením myší, více stránek
+     vyberete Ctrl / Shift + klik (Ctrl + A vybere všechny), odebrat lze i klávesou
+     Delete nebo ✕ u náhledu (zadní strany listů, zkušební barevné škály...).
+  3. Nastavení "Tato stránka" nad náhledem (platí pro všechny vybrané stránky;
+     Retuš jen pro jednu zobrazenou stránku a její aktuální list):
+       Nedělit dvoustranu - mapy a rytiny přes obě strany
+       Bez čištění        - barevná kožená obálka, předsádka (zařadí se původní)
+       ⟲ 90° / ⟳ 90°      - list vložený do skeneru obráceně
+       Původní ilustrace  - text se vyčistí, ale obrázky (rytiny, profily, tabulky)
+                            na stránce zůstanou přesně takové, jaké byly
+       Retuš              - štětcem přetáhněte přes razítko, skvrnu nebo otisk
+                            prstu; místo se vyplní okolním papírem (cv2.inpaint).
+                            Retuš dělejte jako poslední krok (otočení stránky retuš zruší): změna nastavení
+                            narovnání nebo ořezu posune geometrii stránky.
+  4. V náhledu táhněte myší pro srovnání PŘED / PO. U dvoustran přepínejte
+     Levý / Pravý list. "Skutečná velikost" ukáže detaily 1:1.
+     Posuvník "Šetrné čištění ilustrací" (výchozí 40 %) zesvětlí zažloutlý
+     papír uvnitř obrázků; šrafování a sytě vybarvené plochy zůstanou zachované.
+     Nepovede-li se to, vraťte jednu stránku tlačítkem "Původní ilustrace".
+     Volba "Narovnat fotografované strany" (výchozí zapnuto) u stran vyfocených
+     pod úhlem narovná perspektivu (když je kolem listu vidět pozadí) a zvlněné či
+     natočené řádky textu, např. prohnutí u vazby. Rovné skeny nechává beze změny.
+     Barevné desky, tabulky a velké barevné plochy (pruh na obálce) se chrání
+     před odžloutnutím automaticky.
+  5. Posuvníky vpravo laďte ručně, nebo zvolte předvolbu (vestavěné jsou jen
+     výchozí body k doladění). "Uložit jako…" uloží vaše hodnoty do souboru
+     presety.json v uživatelské složce (Windows: %APPDATA%\FolioRestorer,
+     Linux: ~/.config/FolioRestorer, macOS: ~/Library/Application Support/FolioRestorer).
+     Jinou složku lze zadat proměnnou prostředí FOLIO_CONFIG_DIR.
+  6. Export: volitelně odříznutí černých okrajů skeneru, sjednocení rozměru
+     všech stránek (menší listy se vycentrují, velké se zmenší, nic se nezvětšuje),
+     metadata (název, autor, rok vydání) a OCR. Po dokončení se PDF stáhne samo
+     a lze ho stáhnout i znovu. Export lze kdykoli zrušit.
+  7. Program ukončíte tlačítkem "Ukončit program" (nebo zavřením černého
+     okna s konzolí). Po ukončení se okno konzole zavře samo. Po zavření
+     prohlížeče se program sám ukončí do 10 minut.
+
+OCR (volitelné)
+  Je potřeba nainstalovat program Tesseract a jazykové balíčky:
+    Windows: https://github.com/UB-Mannheim/tesseract/wiki
+             (při instalaci vyberte jazyky, např. Czech, German, Latin, Fraktur)
+    Linux:   sudo apt install tesseract-ocr tesseract-ocr-ces tesseract-ocr-deu tesseract-ocr-lat
+    macOS:   brew install tesseract tesseract-lang
+  Program ho najde sám v PATH (nikdy ne v aktuálním ani programovém adresáři,
+  aby se nespustil cizí soubor). Jiné umístění zadejte proměnnou prostředí
+  FOLIO_TESSERACT (úplná cesta k tesseract.exe). Volba OCR se v okně objeví, jen
+  když je Tesseract nalezen; jazyky lze kombinovat (např. čeština + latina).
+  OCR zpomaluje export, hlavně u velkých knih.
+
+Dočasné soubory a bezpečnost
+  - Nahrané soubory a výsledek se ukládají do dočasné složky foliorestorer_web_*
+    a při ukončení se mažou. Pokud okno konzole zavřete násilně, zbytky se
+    uklidí při dalším startu (smažou se složky starší než 24 hodin).
+  - Jeden obrázek smí mít nejvýše 120 Mpx (např. 12 000 × 10 000 px); větší se odmítne.
+  - Jeden soubor smí mít nejvýše 8 GB. Celkem lze nahrát nejvýše 32 GB a na
+    disku vždy zůstane rezerva 2 GB.
+  - Přístupový token se posílá jen v hlavičce požadavků, nikdy v adrese.
+    Stažení PDF používá jednorázový lístek s platností 60 sekund.
+
+Offline instalace (počítač bez internetu)
+  Na počítači s internetem a STEJNÝM systémem a verzí Pythonu spusťte:
+      pip download -r requirements.txt -d wheels
+  Složku "wheels" zkopírujte vedle start.bat. Spouštěč ji pak použije
+  a nebude potřebovat internet.
+
+Volby (pro pokročilé)
+  start.bat --port 9000          jiný počáteční port
+  start.bat --bez-prohlizece     neotevírat prohlížeč automaticky
+  Příkazová řádka bez okna (z virtuálního prostředí, kde jsou knihovny):
+      Windows:      .venv\Scripts\python.exe folio_restorer.py kniha.pdf -o vysledek.pdf
+      Linux/macOS:  .venv/bin/python folio_restorer.py kniha.pdf -o vysledek.pdf
+                             (volby: --orez --sjednotit --ocr ces+lat --nazev ...)
+
+Řešení problémů
+  - "Python nebyl nalezen": nainstalujte Python a zaškrtněte "Add to PATH".
+  - Instalace knihoven selhala: zkontrolujte internet / firewall a smažte
+    složku .venv, pak spusťte znovu.
+  - Prohlížeč se neotevřel: otevřete ručně adresu vypsanou v černém okně.
+  - Port je obsazený: program si sám vybere nejbližší volný.
+  - Předvolbu nelze uložit: uživatelská složka není zapisovatelná; zadejte
+    jinou přes FOLIO_CONFIG_DIR.
+  - Antivirus hlásí upozornění: program nic nestahuje ani neodesílá,
+    jde jen o lokální server; zdrojové kódy jsou čitelné (server.py).

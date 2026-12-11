@@ -1,0 +1,9 @@
+# Rozsahy verzí: spodní hranice = nejstarší, se kterou program počítá; horní = další hlavní verze
+# (ta může změnit chování, takže se nenainstaluje sama). Pro zcela opakovatelnou instalaci
+# lze na cílovém systému vytvořit zamčený seznam s otisky: pip-compile --generate-hashes
+PyMuPDF>=1.24.3,<2
+opencv-python-headless>=4.8,<6
+img2pdf>=0.5,<1
+Pillow>=10,<14
+numpy>=1.26,<3
+pypdf>=4,<7

@@ -1,0 +1,44 @@
+FolioRestorer - přehled verzí
+=============================
+(Verze 1.1 až 1.5 jsou zpětně očíslované podle jednotlivých kol úprav.)
+
+1.9  Strany PDF s nesmyslně velkým rozměrem (u zkoušeného PDF 25×38 palců) se vykreslují
+     jako běžná knižní strana, ne na desítky megapixelů. Čisticí prahy se odvozují od
+     DPI a u takových stran byly asi třikrát příliš malé, takže se šedé fotografie na
+     obrazových tabulích nerozpoznaly a částečně se vybílily.
+     Narovnání prohnutých stran se opírá i o hrany fotografií (u tabulí s pár řádky
+     textu), černý bod textu se přizpůsobí nízkokontrastním stranám. Šetrné čištění
+     ilustrací vychází z jasu přizpůsobeného papíru (dřív dělalo šedé rámy); jeho
+     výchozí hodnota je 40 %.
+1.8  Opraveno varování "fitz is deprecated": program používá modul pymupdf
+     (nutné PyMuPDF 1.24.3 a novější, instalace se aktualizuje sama).
+     Revize: záporná hlavička Content-Length už nezasekne obsluhu požadavku, hlídač
+     prohlížeče neukončí program po uspání počítače, detekce barevných ploch šetří
+     paměť u velkých skenů a nehlásí varování na jednobarevných stranách.
+     Rozhraní: tlačítka exportu jsou vždy vidět (přilepená dole), posuvníky mají
+     název pro čtečky obrazovky, seznam stran má role a stav výběru, skrytá tlačítka
+     ✕ už nejsou zastávkami tabulátoru. Přidány ruff.toml, .flake8 a .bandit.
+1.7  Desky a velké barevné plochy (okrové horniny, pruh na obálce) se poznají a chrání
+     před odžloutnutím; ilustrace nejsou ztraceny, když se obsah slije s okrajem skenu.
+     Ztmavlý a zamodralý okraj strany (bílý pruh při okraji skenu) opraven, odečtení
+     žlutého nádechu už nepřeskočí do modra. Nová volba "Narovnat fotografované
+     strany": perspektiva podle rohů listu a narovnání zvlněných řádků (prohnutí
+     u vazby). Levý panel přepracován do podoby seznamu náhledů s ikonami.
+     Okno konzole se po ukončení programu zavře.
+1.6  Číslování verzí (záhlaví okna, konzole, --version, tento soubor).
+     Záložní zpracování dvoustrany při chybě zachová dva listy, otočení stránky
+     zruší (po potvrzení) retuš, která by po otočení neseděla.
+     Tlačítko Hotovo (Esc) u retuše, zobrazení velikosti štětce, Ctrl+A v seznamu,
+     "Obnovit výchozí" nemaže metadata, kompaktnější značky stránek.
+1.5  Oprava detekce ilustrací: úseky textu se už nepovažují za ilustraci (zůstávalo
+     v nich původní žluté pozadí). Šetrné čištění ilustrací (posuvník) a tlačítko
+     "Původní ilustrace" pro jednotlivé stránky, volba --ilustrace.
+1.4  Vlastní dialogy místo confirm/prompt, limit 10 000 stránek, kotva výběru
+     Shift+klik, kontrola portu a limitu, zrušení exportu s ohlášením, a11y.
+1.3  Oprava rozbitého folio_restorer.py (duplicitní funkce), kontrola Origin
+     a Content-Type, strop miniatur, drobnosti v UI a návodu.
+1.2  Souběžnost (zámky), správa souboru ve stahování, rozdělení Handler._api,
+     užší výjimky, klávesa Delete, nahrávání souborů.
+1.1  Prioritní opravy: CSS selektor, start.bat, retuš při přepnutí stránky,
+     timeout, limit lístků, tesseract (.exe), limity paměti, dialogy tlačítek.
+1.0  Původní dodaná verze.
