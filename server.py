@@ -28,6 +28,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -35,6 +36,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import cv2
 
 import folio_restorer as fr
+import imposition
 
 KOREN = Path(__file__).resolve().parent
 STATICKE = KOREN / "static"
@@ -54,6 +56,7 @@ MAX_BODU_V_TAHU = 3000
 MAX_PRESETU = 50
 PRESETY_PUVODNI_UMISTENI = KOREN / "presety.json"  # starší verze ukládaly vedle programu
 MAX_SOUBEZNYCH_NAHRAVANI = 4
+MAX_VELIKOST_ZLOM_VSTUPU = 4 * 1024**3  # vlastní PDF pro knihařský zlom
 
 # Obsah stránky smí pocházet jen z tohoto serveru (žádné inline skripty ani styly)
 HLAVICKA_CSP = (
@@ -119,6 +122,24 @@ def _cislo_listu(hodnota) -> int:
     return int(max(0.0, min(1.0, v))) if math.isfinite(v) else 0
 
 
+def _rohy_listu(hodnota) -> list | None:
+    """Zkontroluje čtyři rohy listu [[x, y] × 4] v rozmezí 0–1; jinak None (= bez rohů)."""
+    if not isinstance(hodnota, list) or len(hodnota) != 4:
+        return None
+    vysledek = []
+    for bod in hodnota:
+        if not isinstance(bod, (list, tuple)) or len(bod) != 2:
+            return None
+        try:
+            x, y = float(bod[0]), float(bod[1])
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        vysledek.append([min(1.0, max(0.0, x)), min(1.0, max(0.0, y))])
+    return vysledek
+
+
 def _otoceni(hodnota, vychozi: int = 0) -> int:
     """Zaokrouhlí libovolný úhel (i záporný) na nejbližší násobek 90° v rozsahu 0-270."""
     try:
@@ -169,6 +190,8 @@ def sanitizuj_preset(d: dict) -> dict:
         "deskew": bool(d.get("deskew", True)),
         "cernobile": bool(d.get("cernobile", False)),
         "narovnat": bool(d.get("narovnat", True)),
+        "desky": bool(d.get("desky", True)),
+        "steny": bool(d.get("steny", True)),
     }
 
 
@@ -197,6 +220,8 @@ def sestav_nastaveni(d: dict) -> dict:
             "meritko_pozadi": 0.25,
             "povolit_deskew": bool(d.get("deskew", True)),
             "zachovat_barvy": not bool(d.get("cernobile", False)),
+            "rozpoznat_desky": bool(d.get("desky", True)),
+            "odstranit_steny": bool(d.get("steny", True)),
         },
     }
 
@@ -230,6 +255,7 @@ class ExportJob:
         self.varovani: list[str] = []
         self.chyba: str | None = None
         self.vystup = vystup
+        self.nazev_vychozi = "vycistena_kniha.pdf"
         self.pocet_stran = 0
         self.zbyva_s: int | None = None
         self.start = time.monotonic()
@@ -270,6 +296,7 @@ class Aplikace:
         self.pracovni = Path(tempfile.mkdtemp(prefix="foliorestorer_web_"))
         (self.pracovni / "vstupy").mkdir()
         (self.pracovni / "vystup").mkdir()
+        (self.pracovni / "zlom").mkdir()
         self.dotkni()
         self.zamek = threading.RLock()
         self.soubory: list[dict] = []   # nahrané soubory: id, nazev, cesta, velikost
@@ -284,6 +311,10 @@ class Aplikace:
         self.miniatury_sem = threading.Semaphore(2)
         self.miniatury: dict[tuple[int, int], bytes] = {}
         self.presety_zamek = threading.Lock()
+        self.zlom_vstup: dict | None = None   # vlastní PDF pro knihařský zlom
+        self.zlom_job: ExportJob | None = None
+        self.zlom_nahledy = threading.Semaphore(1)
+        self.zlom_rozmery: dict = {}
         self.ocr = fr.zjisti_tesseract()
         self.posledni_ping = time.monotonic()
         self.ping_videny = False
@@ -370,6 +401,7 @@ class Aplikace:
                         "puvodni_ilustrace": bool(s["vyjimky"].get("puvodni_ilustrace")),
                         "otocit": int(s["vyjimky"].get("otocit", 0)),
                         "retus": any(s["vyjimky"].get("retus", {}).values()),
+                        "rohy": bool(s["vyjimky"].get("rohy")),
                     }
                     for s in self.strany
                 ],
@@ -503,6 +535,12 @@ class Aplikace:
                     v["otocit"] = (int(v.get("otocit", 0)) + _otoceni(zmena["otocit_o"])) % 360
                 if "otocit" in zmena:
                     v["otocit"] = _otoceni(zmena["otocit"], int(v.get("otocit", 0)))
+                if "rohy" in zmena:
+                    rohy = _rohy_listu(zmena["rohy"])
+                    if rohy:
+                        v["rohy"] = rohy
+                    else:
+                        v.pop("rohy", None)
                 for klic in [k for k, h in v.items() if k in PRAVDIVOSTNI_VYJIMKY and not h]:
                     del v[klic]
                 if not v.get("otocit"):
@@ -511,6 +549,7 @@ class Aplikace:
                     # Souřadnice retuše se vztahují k otočenému listu; po otočení (a dělení
                     # dvoustrany) by neseděly a inpaint by zasáhl jiné místo, proto se ruší.
                     v.pop("retus", None)
+                    v.pop("rohy", None)  # rohy platí pro snímek v dané orientaci
                 # staré miniatury jiných orientací už nejsou potřeba
                 aktualni_otoceni = int(v.get("otocit", 0))
                 for klic in [k for k in self.miniatury
@@ -569,12 +608,21 @@ class Aplikace:
             with self.nahledy:
                 # Stejné načtení, stejné DPI i stejný řetězec kroků jako při exportu
                 img = fr.nacti_polozku(s["typ"], str(s["cesta"]), s["idx"], dpi)
+                if d.get("syrove"):
+                    # původní (jen otočený) snímek pro ruční výběr rohů listu
+                    surovy = fr.otoc_obrazek(img, vyjimka.get("otocit", 0))
+                    zmenseni = min(1.0, 1800.0 / max(surovy.shape[:2]))
+                    if zmenseni < 1.0:
+                        surovy = fr.cv2.resize(surovy, None, fx=zmenseni, fy=zmenseni,
+                                               interpolation=fr.cv2.INTER_AREA)
+                    return {"pred": jpeg_base64(surovy), "rohy": vyjimka.get("rohy") or []}
                 listy = fr.priprav_listy(
                     img,
                     rozdelovat=nastaveni["rozdelit"] and not vyjimka.get("nedelit"),
                     orez_okraju=nastaveni["orez"],
                     otocit=vyjimka.get("otocit", 0),
                     narovnat=nastaveni["narovnat"] and not vyjimka.get("original"),
+                    rohy=vyjimka.get("rohy"),
                 )
                 cislo_listu = max(0, min(len(listy) - 1, cislo_listu))
                 pred = listy[cislo_listu][1]
@@ -703,6 +751,9 @@ class Aplikace:
         with self.zamek:
             if self.export_bezi():
                 raise ChybaPozadavku("Export už běží.", 409)
+            if self.zlom_bezi():
+                raise ChybaPozadavku(
+                    "Probíhá generování knihařského zlomu, počkejte na jeho konec.", 409)
             if not self.strany:
                 raise ChybaPozadavku("Nejprve přidejte PDF nebo obrázky.")
             vstup_bajtu = sum(f["velikost"] for f in self.soubory)
@@ -767,10 +818,10 @@ class Aplikace:
 
         threading.Thread(target=pracuj, name="export", daemon=True).start()
 
-    def vytvor_listek(self) -> str:
+    def vytvor_listek(self, job: ExportJob | None = None) -> str:
         """Jednorázový krátkodobý lístek ke stažení PDF (token se tak nedostane do URL)."""
         with self.zamek:
-            job = self.export
+            job = job if job is not None else self.export
             if job is None or job.stav != "hotovo" or not job.vystup.is_file():
                 raise ChybaPozadavku("Výsledné PDF zatím není k dispozici.", 404)
             nyni = time.monotonic()
@@ -787,6 +838,294 @@ class Aplikace:
         if zaznam is None or zaznam[0] < time.monotonic():
             return None
         return zaznam[1]
+
+    # --- knihařský zlom ---
+    def zlom_bezi(self) -> bool:
+        with self.zamek:
+            job = self.zlom_job
+        return job is not None and job.stav == "bezi"
+
+    def zlom_stav(self) -> dict:
+        with self.zamek:
+            exp = self.export
+            export_ok = bool(exp and exp.stav == "hotovo" and exp.vystup.is_file())
+            vl = self.zlom_vstup
+            return {
+                "export": {"dostupne": export_ok, "stran": exp.pocet_stran if export_ok else 0},
+                "vlastni": {"nazev": vl["nazev"], "stran": vl["stran"]} if vl else None,
+                "nahranychStran": len(self.strany),
+                "job": self.zlom_job.jako_dict() if self.zlom_job else None,
+            }
+
+    def _zlom_zdroj(self, ns: dict) -> tuple[Path, int, str]:
+        with self.zamek:
+            if ns["zdroj"] == "vlastni":
+                vl = self.zlom_vstup
+                if vl is None or not vl["cesta"].is_file():
+                    raise ChybaPozadavku("Nejprve nahrajte vlastní PDF.", 409)
+                return vl["cesta"], vl["stran"], vl["nazev"]
+            exp = self.export
+            if exp is not None and exp.stav == "hotovo" and exp.vystup.is_file():
+                return exp.vystup, exp.pocet_stran, "kniha"
+        raise ChybaPozadavku(
+            "Vyčištěné PDF zatím neexistuje. Exportujte ho na kartě Čištění, "
+            "nebo zvolte vlastní PDF.", 409)
+
+    def zlom_nahraj(self, nazev: str, rfile, delka: int) -> dict:
+        if self.zlom_bezi():
+            raise ChybaPozadavku("Během generování zlomu nelze měnit zdroj.", 409)
+        if delka == 0:
+            raise ChybaPozadavku("Soubor je prázdný (0 B) nebo chybí hlavička Content-Length.", 400)
+        if delka < 0 or delka > MAX_VELIKOST_ZLOM_VSTUPU:
+            raise ChybaPozadavku("Neplatná velikost souboru (maximum je 4 GB).", 413)
+        with self.zamek:
+            volne = shutil.disk_usage(self.pracovni).free
+            if volne - self.rezervovano - delka < REZERVA_MISTA:
+                raise ChybaPozadavku("Na disku není dost volného místa pro nahrání PDF.", 507)
+            self.rezervovano += delka
+            id_souboru = secrets.token_hex(6)
+        try:
+            nazev = bezpecny_nazev(nazev)
+            if not nazev.lower().endswith(".pdf"):
+                nazev += ".pdf"
+            cesta = self.pracovni / "zlom" / f"vstup_{id_souboru}.pdf"
+            zbyva = delka
+            try:
+                with open(cesta, "wb") as f:
+                    while zbyva > 0:
+                        blok = rfile.read(min(1024 * 1024, zbyva))
+                        if not blok:
+                            raise ConnectionError("Přenos souboru byl přerušen.")
+                        f.write(blok)
+                        zbyva -= len(blok)
+            except BaseException:  # úklid neúplného souboru; vždy se znovu vyhodí
+                cesta.unlink(missing_ok=True)
+                raise
+            try:
+                stran = imposition.zkontroluj_pdf(cesta)
+            except (ValueError, OSError, RuntimeError) as exc:
+                cesta.unlink(missing_ok=True)
+                raise ChybaPozadavku(f"{nazev}: {self.ocisti_text(str(exc))}", 422) from exc
+            with self.zamek:
+                stare = self.zlom_vstup
+                self.zlom_vstup = {"cesta": cesta, "nazev": nazev, "stran": stran}
+            if stare is not None:
+                stare["cesta"].unlink(missing_ok=True)
+        finally:
+            with self.zamek:
+                self.rezervovano -= delka
+        return self.zlom_stav()
+
+    def zlom_smaz_vstup(self) -> dict:
+        if self.zlom_bezi():
+            raise ChybaPozadavku("Během generování zlomu nelze měnit zdroj.", 409)
+        with self.zamek:
+            stare, self.zlom_vstup = self.zlom_vstup, None
+        if stare is not None:
+            stare["cesta"].unlink(missing_ok=True)
+        return self.zlom_stav()
+
+    def _rozmer_prvni(self, cesta: Path) -> tuple[float, float] | None:
+        try:
+            st = cesta.stat()
+        except OSError:
+            return None
+        klic = (str(cesta), st.st_mtime_ns, st.st_size)
+        with self.zamek:
+            if klic in self.zlom_rozmery:
+                return self.zlom_rozmery[klic]
+        rozmer = imposition.rozmer_prvni_stranky(cesta)
+        with self.zamek:
+            self.zlom_rozmery = {klic: rozmer}  # stačí poslední
+        return rozmer
+
+    def zlom_info(self, d: dict) -> dict:
+        ns = imposition.sanitizuj_nastaveni(d)
+        try:
+            cesta, stran, _nazev = self._zlom_zdroj(ns)
+            odhad = False
+        except ChybaPozadavku:
+            cesta, odhad = None, True
+            with self.zamek:
+                stran = len(self.strany)
+        rozmer = self._rozmer_prvni(cesta) if cesta is not None else None
+        try:
+            info = imposition.spocitej_info(stran, ns, rozmer)
+        except ValueError as exc:
+            raise ChybaPozadavku(self.ocisti_text(str(exc)), 422) from exc
+        info["zdroj"] = {"ok": not odhad, "stran": stran, "odhad": odhad}
+        return info
+
+    def zlom_nahled(self, d: dict) -> dict:
+        ns = imposition.sanitizuj_nastaveni(d)
+        cesta, stran, _nazev = self._zlom_zdroj(ns)
+        try:
+            info = imposition.spocitej_info(stran, ns)
+            archy, var = imposition.vyber_archu_pro_nahled(
+                ns, info["signatureInfo"]["total_sheets"])
+            with self.zlom_nahledy:
+                obrazky = imposition.nahled_archu(cesta, ns, archy)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise ChybaPozadavku(self.ocisti_text(str(exc)), 422) from exc
+        return {
+            "obrazky": obrazky,
+            "vybraneArchy": [i + 1 for i in archy],
+            "signatureInfo": info["signatureInfo"],
+            "varovani": info["varovani"] + var,
+        }
+
+    def zlom_spust(self, d: dict, zkusebni: bool = False):
+        ns = imposition.sanitizuj_nastaveni(d)
+        cesta, _stran, nazev_zdroje = self._zlom_zdroj(ns)
+        vychozi_zaklad = Path(nazev_zdroje).stem if ns["zdroj"] == "vlastni" else "kniha"
+        zaklad = bezpecny_nazev(vychozi_zaklad, 60)
+        with self.zamek:
+            if self.export_bezi():
+                raise ChybaPozadavku("Běží export na kartě Čištění, počkejte na jeho konec.", 409)
+            if self.zlom_bezi():
+                raise ChybaPozadavku("Generování zlomu už běží.", 409)
+            try:
+                velikost = cesta.stat().st_size
+            except OSError as exc:
+                raise ChybaPozadavku("Zdrojové PDF už není k dispozici.", 404) from exc
+            if shutil.disk_usage(self.pracovni).free < REZERVA_MISTA // 4 + 2 * velikost:
+                raise ChybaPozadavku("Na disku není dost místa pro výsledek zlomu.", 507)
+            stare = self.zlom_job
+            adresar = self.pracovni / f"zlom_{secrets.token_hex(6)}"
+            adresar.mkdir()
+            job = ExportJob(adresar / "vystup.pdf")
+            job.nazev_vychozi = f"{zaklad}_zlom.pdf"
+            self.zlom_job = job
+            self.listky = {k: v for k, v in self.listky.items() if v[1] is not stare}
+        if stare is not None:  # výsledek předchozího zlomu už není potřeba
+            with contextlib.suppress(OSError):
+                shutil.rmtree(stare.vystup.parent, ignore_errors=True)
+
+        def prubeh(aktualni: int, celkem: int, zprava: str):
+            if job.zrusit.is_set():
+                return
+            zbyva = None
+            if 2 <= aktualni < celkem:
+                zbyva = int((time.monotonic() - job.start) / aktualni * (celkem - aktualni))
+            job.nastav_pokud_bezi(aktualni=aktualni, celkem=celkem, zprava=zprava, zbyva_s=zbyva)
+
+        def pracuj():
+            try:
+                job.nastav_pokud_bezi(zprava="Skládám archy…")
+                vysledek = imposition.generuj(
+                    cesta, ns, adresar, zaklad, archy=[0] if zkusebni else None,
+                    prubeh=prubeh, zrusit=job.zrusit)
+                konecny = self._zlom_zabal(vysledek, ns, adresar, zaklad, zkusebni)
+                job.nastav(
+                    vystup=konecny,
+                    nazev_vychozi=konecny.name,
+                    varovani=[self.ocisti_text(v) for v in vysledek["varovani"]],
+                    pocet_stran=vysledek["plan"].celkem_stran,
+                    zbyva_s=None, zprava="Hotovo.", stav="hotovo")
+            except InterruptedError:
+                job.nastav(zprava="Generování bylo zrušeno.", stav="zruseno")
+            except (ValueError, OSError, RuntimeError) as exc:
+                job.nastav(chyba=self.ocisti_text(str(exc)), stav="chyba")
+            except Exception as exc:  # noqa: BLE001 - chyba se předá uživateli
+                traceback.print_exc()
+                job.nastav(chyba=self.ocisti_text(str(exc)), stav="chyba")
+            finally:  # dílčí soubory, které nejsou výsledkem, se uklidí vždy
+                with contextlib.suppress(OSError):
+                    vysledny = job.vystup if job.stav == "hotovo" else None
+                    for f in adresar.iterdir():
+                        if f != vysledny:
+                            f.unlink(missing_ok=True)
+
+        threading.Thread(target=pracuj, name="zlom", daemon=True).start()
+
+    @staticmethod
+    def _zlom_zabal(vysledek: dict, ns: dict, adresar: Path, zaklad: str, zkusebni: bool) -> Path:
+        agregat, slozky = vysledek["agregat"], vysledek["slozky"]
+        if zkusebni:
+            cil = adresar / f"{zaklad}_zkusebni_arch.pdf"
+            agregat.replace(cil)
+            return cil
+        rezim = ns["rezimVystupu"]
+        if rezim == "aggregated" and agregat is not None:
+            return agregat
+        if len(slozky) == 1 and rezim == "signatures":
+            return slozky[0]
+        if len(slozky) <= 1 and agregat is not None:
+            return agregat
+        cil = adresar / f"{zaklad}_zlom.zip"
+        with zipfile.ZipFile(cil, "w", compression=zipfile.ZIP_STORED) as zf:
+            if rezim == "both" and agregat is not None:
+                zf.write(agregat, agregat.name)
+            for s in slozky:
+                zf.write(s, s.name)
+        return cil
+
+    def zlom_status(self) -> dict:
+        with self.zamek:
+            job = self.zlom_job
+        return job.jako_dict() if job else {"stav": "zadny"}
+
+    # předvolby zlomu
+    def _nacti_presety_zlomu(self) -> dict:
+        cesta = adresar_nastaveni() / "zlom_presety.json"
+        try:
+            if cesta.is_symlink():
+                return {}
+            data = json.loads(cesta.read_text(encoding="utf-8"))
+            presety = data.get("presety", {}) if isinstance(data, dict) else {}
+            if not isinstance(presety, dict):
+                return {}
+            return {
+                _text(n, 60): imposition.sanitizuj_predvolbu_zlomu(h)
+                for n, h in presety.items() if isinstance(h, dict) and _text(n, 60)
+            }
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _zapis_presety_zlomu(self, presety: dict):
+        cesta = adresar_nastaveni() / "zlom_presety.json"
+        tmp = cesta.with_suffix(".json.tmp")
+        if cesta.is_symlink() or tmp.is_symlink():
+            raise ChybaPozadavku(
+                "Soubor s předvolbami je symbolický odkaz, ukládání odmítnuto.", 500)
+        try:
+            cesta.parent.mkdir(parents=True, exist_ok=True)
+            obsah = json.dumps({"verze": 1, "presety": presety}, ensure_ascii=False, indent=2)
+            tmp.write_text(obsah, encoding="utf-8")
+            os.replace(tmp, cesta)
+        except OSError as exc:
+            tmp.unlink(missing_ok=True)
+            raise ChybaPozadavku(
+                f"Předvolbu se nepodařilo uložit do {cesta}: {exc.strerror or exc}", 500) from exc
+
+    def presety_zlomu(self) -> dict:
+        with self.presety_zamek:
+            return {
+                "vestavene": {n: imposition.sanitizuj_predvolbu_zlomu(h)
+                              for n, h in imposition.VESTAVENE_PRESETY_ZLOMU.items()},
+                "vlastni": self._nacti_presety_zlomu(),
+            }
+
+    def uloz_preset_zlomu(self, nazev, hodnoty) -> dict:
+        nazev = _text(nazev, 60)
+        if not nazev or not isinstance(hodnoty, dict):
+            raise ChybaPozadavku("Zadejte název předvolby.")
+        if nazev in imposition.VESTAVENE_PRESETY_ZLOMU:
+            raise ChybaPozadavku("Název patří vestavěné předvolbě, zvolte jiný.")
+        with self.presety_zamek:
+            vlastni = self._nacti_presety_zlomu()
+            if nazev not in vlastni and len(vlastni) >= MAX_PRESETU:
+                raise ChybaPozadavku(f"Lze uložit nejvýše {MAX_PRESETU} vlastních předvoleb.")
+            vlastni[nazev] = imposition.sanitizuj_predvolbu_zlomu(hodnoty)
+            self._zapis_presety_zlomu(vlastni)
+        return self.presety_zlomu()
+
+    def smaz_preset_zlomu(self, nazev) -> dict:
+        with self.presety_zamek:
+            vlastni = self._nacti_presety_zlomu()
+            if vlastni.pop(_text(nazev, 60), None) is not None:
+                self._zapis_presety_zlomu(vlastni)
+        return self.presety_zlomu()
 
     # --- ukončení ---
     def zastav(self):
@@ -834,7 +1173,7 @@ def hlidac_prohlizece(app: Aplikace, limit: float):
         posledni_tik = nyni
         app.dotkni()
         ticho = app.sekundy_od_pingu()
-        if ticho is not None and ticho > limit and not app.export_bezi():
+        if ticho is not None and ticho > limit and not app.export_bezi() and not app.zlom_bezi():
             print("Prohlížeč se dlouho neozval, ukončuji program.")
             app.zastav()
             return
@@ -872,6 +1211,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", HLAVICKA_CSP)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")  # izolace okna (tabnabbing)
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header("Cache-Control", "no-store")
 
     # --- odpovědi ---
@@ -925,6 +1267,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ChybaPozadavku("Očekáván JSON objekt.")
         return data
 
+    def _over_puvod_pozadavku(self):
+        """Další vrstva ochrany proti CSRF: prohlížeč u požadavků z cizích webů posílá
+        Sec-Fetch-Site: cross-site (či same-site); API přijímá jen vlastní stránku."""
+        puvod = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if puvod and puvod not in ("same-origin", "none"):
+            raise ChybaPozadavku("Požadavek z jiného webu byl odmítnut.", 403)
+
     # --- směrování ---
     def _obsluz(self, metoda: str):
         try:
@@ -932,6 +1281,8 @@ class Handler(BaseHTTPRequestHandler):
             url = urlparse(self.path)
             dotaz = parse_qs(url.query)
             cesta = url.path
+            if cesta.startswith("/api/"):
+                self._over_puvod_pozadavku()
             if metoda == "GET" and not cesta.startswith("/api/"):
                 return self._staticky(cesta)
             if not cesta.startswith("/api/"):
@@ -974,6 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._api_get(cesta, dotaz)
         if cesta == "/api/upload":
             return self._api_upload(dotaz)
+        if cesta == "/api/zlom/upload":
+            return self._api_zlom_upload(dotaz)
         return self._api_post(cesta, self._cti_json())
 
     def _api_get(self, cesta: str, dotaz: dict):
@@ -987,6 +1340,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(app.stav_exportu())
         if cesta == "/api/presety":
             return self._json(app.presety())
+        if cesta == "/api/zlom/state":
+            return self._json(app.zlom_stav())
+        if cesta == "/api/zlom/status":
+            return self._json(app.zlom_status())
+        if cesta == "/api/zlom/presety":
+            return self._json(app.presety_zlomu())
         if cesta == "/api/thumb":
             try:
                 id_strany = int((dotaz.get("id") or [""])[0])
@@ -1014,6 +1373,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._zahod_telo(delka)
             raise
         return self._json(app.stav())
+
+    def _api_zlom_upload(self, dotaz: dict):
+        app = self.app
+        nazev = (dotaz.get("name") or ["zdroj.pdf"])[0]
+        try:
+            delka = int(self.headers.get("Content-Length") or 0)
+        except ValueError as exc:
+            raise ChybaPozadavku("Neplatný Content-Length.") from exc
+        if delka < 0:
+            raise ChybaPozadavku("Neplatný Content-Length.")
+        try:
+            stav = app.zlom_nahraj(nazev, self.rfile, delka)
+        except ChybaPozadavku as exc:
+            if exc.kod in (409, 413, 507):
+                self._zahod_telo(delka)  # jinak by prohlížeč dostal jen přerušené spojení
+            raise
+        return self._json(stav)
 
     def _api_retus(self, cesta: str, d: dict):
         app = self.app
@@ -1057,6 +1433,30 @@ class Handler(BaseHTTPRequestHandler):
                 job.zrusit.set()
                 job.nastav_pokud_bezi(zprava="Ruším... (dokončuji rozpracované strany)")
             return self._json({"ok": True})
+        elif cesta == "/api/zlom/info":
+            return self._json(app.zlom_info(d))
+        elif cesta == "/api/zlom/preview":
+            return self._json(app.zlom_nahled(d))
+        elif cesta in ("/api/zlom/generate", "/api/zlom/test"):
+            app.zlom_spust(d, zkusebni=cesta.endswith("/test"))
+            return self._json({"ok": True}, 202)
+        elif cesta == "/api/zlom/cancel":
+            with app.zamek:
+                job = app.zlom_job
+            if job is not None and job.stav == "bezi":
+                job.zrusit.set()
+                job.nastav_pokud_bezi(zprava="Ruším…")
+            return self._json({"ok": True})
+        elif cesta == "/api/zlom/listek":
+            with app.zamek:
+                job = app.zlom_job
+            return self._json({"listek": app.vytvor_listek(job)})
+        elif cesta == "/api/zlom/zdroj/smazat":
+            return self._json(app.zlom_smaz_vstup())
+        elif cesta == "/api/zlom/presety/uloz":
+            return self._json(app.uloz_preset_zlomu(d.get("nazev"), d.get("hodnoty")))
+        elif cesta == "/api/zlom/presety/smazat":
+            return self._json(app.smaz_preset_zlomu(d.get("nazev")))
         elif cesta == "/api/shutdown":
             self._json({"ok": True})
             app.zastav()
@@ -1069,20 +1469,25 @@ class Handler(BaseHTTPRequestHandler):
         job = self.app.spotrebuj_listek((dotaz.get("listek") or [""])[0])
         if job is None or job.stav != "hotovo":
             raise ChybaPozadavku("Odkaz ke stažení vypršel nebo už byl použit.", 403)
-        nazev = bezpecny_nazev((dotaz.get("jmeno") or ["vycistena_kniha.pdf"])[0])
-        if not nazev.lower().endswith(".pdf"):
-            nazev += ".pdf"
+        pripona = job.vystup.suffix.lower()
+        if pripona not in (".pdf", ".zip"):
+            pripona = ".pdf"
+        nazev = bezpecny_nazev((dotaz.get("jmeno") or [job.nazev_vychozi])[0])
+        if not nazev.lower().endswith(pripona):
+            zaklad_nazvu = Path(nazev).stem if nazev.lower().endswith((".pdf", ".zip")) else nazev
+            nazev = zaklad_nazvu + pripona
+        typ = "application/zip" if pripona == ".zip" else "application/pdf"
         with contextlib.ExitStack() as zasobnik:
             try:
                 soubor = zasobnik.enter_context(open(job.vystup, "rb"))
             except OSError as exc:
                 raise ChybaPozadavku("Výsledné PDF už není k dispozici.", 404) from exc
             self.send_response(200)
-            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Type", typ)
             self.send_header("Content-Length", str(os.fstat(soubor.fileno()).st_size))
             self.send_header(
                 "Content-Disposition",
-                f"attachment; filename=\"vycistena_kniha.pdf\"; filename*=UTF-8''{quote(nazev)}",
+                f"attachment; filename=\"vystup{pripona}\"; filename*=UTF-8''{quote(nazev)}",
             )
             self._hlavicky_zabezpeceni()
             self.end_headers()

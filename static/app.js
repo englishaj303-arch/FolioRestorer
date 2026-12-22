@@ -34,6 +34,7 @@
   let vybrane = new Set();    // vybrané stránky (pro hromadné akce)
   let aktList = 0;            // 0 = levý, 1 = pravý list dvoustrany
   let retusAktivni = false;
+  let rohyOtevreno = false;
   let retusPocet = 0;         // počet tahů retuše na zobrazeném listu
   let nahledSeq = 0;
   let nahledAbort = null;
@@ -75,6 +76,8 @@
       orez: $("#chk-orez").checked,
       narovnat: $("#chk-narovnat").checked,
       deskew: $("#chk-deskew").checked,
+      desky: $("#chk-desky").checked,
+      steny: $("#chk-steny").checked,
       cernobile: $("#chk-cernobile").checked,
       dpi: omez(parseInt($("#in-dpi").value, 10) || 250, 72, 600),
       kvalita: omez(parseInt($("#in-kvalita").value, 10) || 88, 50, 98),
@@ -84,7 +87,9 @@
   const indexAktualni = () => stav.strany.findIndex((s) => s.id === aktualniId);
   const aktualniStrana = () => stav.strany.find((s) => s.id === aktualniId) || null;
   let podpisVysledku = null; // stav stránek a nastavení, ze kterého vzniklo stahované PDF
-  const podpisStavu = () => JSON.stringify([stav.strany, nastaveni()]);
+  const podpisStavu = () => JSON.stringify([
+    stav.strany, nastaveni(), $("#chk-sjednotit").checked, $("#chk-ocr").checked, vybraneJazykyOcr(),
+  ]);
   function zneplatniVysledek() {
     if (podpisVysledku === null || exportBezi()) return;
     if (podpisStavu() !== podpisVysledku) {
@@ -218,6 +223,7 @@
     if (s.nedelit) pridejZnacku("⇔", "Dvoustrana se nedělí");
     if (s.otocit) pridejZnacku(`↻${s.otocit}`, `Otočeno o ${s.otocit}°`);
     if (s.retus) pridejZnacku("✎", "Retušováno");
+    if (s.rohy) pridejZnacku("⛶", "Rohy listu zadány ručně");
 
     const btn = document.createElement("button");
     btn.type = "button";
@@ -290,7 +296,7 @@
     const s = aktualniStrana();
     const bezi = exportBezi();
     const aktivni = !!s && !bezi;
-    for (const id of ["#btn-nedelit", "#btn-original", "#btn-puvodni-ilustrace", "#btn-otocit-l", "#btn-otocit-p", "#btn-retus"]) {
+    for (const id of ["#btn-nedelit", "#btn-original", "#btn-puvodni-ilustrace", "#btn-otocit-l", "#btn-otocit-p", "#btn-retus", "#btn-rohy"]) {
       $(id).disabled = !aktivni;
     }
     const vybraneStrany = stav.strany.filter((p) => cile().includes(p.id));
@@ -312,6 +318,8 @@
     $("#lbl-otoceni").textContent = s && s.otocit ? `otočeno o ${s.otocit}°` : "";
     const zobrazRetus = retusAktivni && !!s;
     $("#btn-retus").classList.toggle("on", retusAktivni);
+    $("#btn-rohy").classList.toggle("on", !!(s && s.rohy));
+    $("#btn-rohy").disabled = !aktivni || vybraneStrany.length > 1;
     $("#retus-ovl").hidden = !zobrazRetus;
     $("#btn-retus-zpet").hidden = !zobrazRetus;
     $("#btn-retus-smazat").hidden = !zobrazRetus;
@@ -330,6 +338,8 @@
       const novy = stav.strany[omez(puvodniIndex, 0, stav.strany.length - 1)];
       aktualniId = novy ? novy.id : null;
       aktList = 0;
+      retusPocet = 0;
+      if (retusAktivni) nastavRetus(false); // retuš patřila smazané stránce
       nahled = true;
     }
     if (!existuje.has(kotvaId)) kotvaId = aktualniId;
@@ -548,7 +558,7 @@
     nahledAbort?.abort();
     nahledSeq++;
     $("#cmp").hidden = true;
-    $("#nahled-busy").hidden = true;
+    nastavBusy(false);
     $("#nahled-prazdny").hidden = false;
     $("#seg-list").hidden = true;
     $("#stat").textContent = "Tip: táhněte myší po náhledu pro posun dělicí čáry PŘED / PO.";
@@ -560,7 +570,7 @@
     clearTimeout(nahledTimer);
     nahledAbort?.abort();
     nahledSeq++;
-    $("#nahled-busy").hidden = true;
+    nastavBusy(false);
   }
 
   function naplanujNahled(zpozdeni = 300) {
@@ -575,15 +585,63 @@
       img.src = "data:image/jpeg;base64," + base64;
     });
 
+  // Zvětšení náhledu: zoomMeritko = fyzické pixely obrazovky na pixel obrázku (1 = 1:1),
+  // null = celá stránka. Úrovně nabízejí tlačítka lupy, Ctrl + kolečko a klávesy + − 0.
+  const ZOOM_UROVNE = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+  let zoomMeritko = null;
+
+  function meritkoCeleStranky() {
+    const po = $("#img-po");
+    if (!po.naturalWidth) return 1;
+    const cmp = $("#cmp");
+    const bylo = cmp.classList.contains("zoom");
+    const sirka = po.style.width;
+    cmp.classList.remove("zoom");
+    po.style.width = "";
+    const meritko = (po.clientWidth * window.devicePixelRatio) / po.naturalWidth;
+    po.style.width = sirka;
+    if (bylo) cmp.classList.add("zoom");
+    return meritko || 1;
+  }
+
   function pouzijZoom() {
     const cmp = $("#cmp");
     const po = $("#img-po");
-    const zoom = $("#chk-zoom").checked;
+    const zoom = zoomMeritko !== null && po.naturalWidth > 0;
     cmp.classList.toggle("zoom", zoom);
-    // 1 px obrázku = 1 fyzický pixel obrazovky
-    po.style.width = zoom && po.naturalWidth ? `${po.naturalWidth / window.devicePixelRatio}px` : "";
+    po.style.width = zoom ? `${(po.naturalWidth * zoomMeritko) / window.devicePixelRatio}px` : "";
     po.style.height = "auto";
     zmerPlatnoRetuse();
+    const akt = zoomMeritko ?? meritkoCeleStranky();
+    $("#btn-zoom-fit").textContent = zoomMeritko === null ? "Celá stránka" : `${Math.round(zoomMeritko * 100)} %`;
+    $("#btn-zoom-minus").disabled = zoomMeritko === null;
+    $("#btn-zoom-plus").disabled = akt >= ZOOM_UROVNE[ZOOM_UROVNE.length - 1];
+  }
+
+  function dalsiUrovenZoomu(smer) {
+    const fit = meritkoCeleStranky();
+    const akt = zoomMeritko ?? fit;
+    if (smer > 0) return ZOOM_UROVNE.find((u) => u > akt * 1.02) ?? akt;
+    const nizsi = [...ZOOM_UROVNE].reverse().find((u) => u < akt * 0.98);
+    return nizsi === undefined || nizsi <= fit * 1.02 ? null : nizsi;
+  }
+
+  // Změní zvětšení tak, aby bod pod kotvou (výchozí střed okna náhledu) zůstal na místě.
+  function nastavZoom(novy, kotva) {
+    if ($("#cmp").hidden) return;
+    const okno = $(".viewer");
+    const cmp = $("#cmp");
+    const or = okno.getBoundingClientRect();
+    const ax = kotva?.clientX ?? or.left + or.width / 2;
+    const ay = kotva?.clientY ?? or.top + or.height / 2;
+    const r0 = cmp.getBoundingClientRect();
+    const fx = r0.width ? omez((ax - r0.left) / r0.width, 0, 1) : 0.5;
+    const fy = r0.height ? omez((ay - r0.top) / r0.height, 0, 1) : 0.5;
+    zoomMeritko = novy;
+    pouzijZoom();
+    const r1 = cmp.getBoundingClientRect();
+    okno.scrollLeft += r1.left + fx * r1.width - ax;
+    okno.scrollTop += r1.top + fy * r1.height - ay;
   }
 
   function zmerPlatnoRetuse() {
@@ -593,13 +651,21 @@
     cv.height = Math.max(1, po.clientHeight);
   }
 
+  let busyCasovac = null;
+  function nastavBusy(zobrazit) {
+    clearTimeout(busyCasovac);
+    const b = $("#nahled-busy");
+    if (!zobrazit) { b.hidden = true; return; }
+    busyCasovac = setTimeout(() => { b.hidden = false; }, 150); // rychlý náhled nebliká
+  }
+
   async function spustNahled() {
     if (aktualniId == null) { zobrazPrazdny(); return; }
     nahledAbort?.abort();
     const ctrl = new AbortController();
     nahledAbort = ctrl;
     const seq = ++nahledSeq;
-    $("#nahled-busy").hidden = false;
+    nastavBusy(true);
     try {
       const d = await post("/api/preview", { id: aktualniId, list: aktList, ...nastaveni() }, ctrl.signal);
       if (seq !== nahledSeq) return;
@@ -624,6 +690,8 @@
       const s = d.statistiky;
       $("#stat").textContent = d.original
         ? "Stránka je zařazena bez čištění (originál)."
+        : s.deska
+        ? "Rozpoznána deska nebo tmavá strana – ponechána v původním stavu (volbu vypnete v bodě 4)."
         : `Rozlišení: ${s.dpi_cisteni} DPI${d.dpi_odhad ? " (odhad z rozměrů)" : ""} | ` +
           `Posun žluté (B): ${s.posun_zlute_b} | Chráněné ilustrace: ${s.podil_ilustraci_procenta} % | ` +
           `Náklon: ${s.uhel_deskew}°`;
@@ -635,7 +703,7 @@
       }
       $("#stat").textContent = `Chyba náhledu: ${e.message}`;
     } finally {
-      if (seq === nahledSeq) $("#nahled-busy").hidden = true;
+      if (seq === nahledSeq) nastavBusy(false);
     }
   }
 
@@ -647,12 +715,34 @@
   }
 
   // dělicí čára PŘED / PO
+  function polohaDelice(procenta) {
+    const p = omez(procenta, 0, 100);
+    $("#cmp").style.setProperty("--x", `${p}%`);
+    const d = $("#delic");
+    const cele = Math.round(p);
+    d.setAttribute("aria-valuenow", String(cele));
+    d.setAttribute("aria-valuetext", `${cele} %: vlevo originál, vpravo vyčištěná stránka`);
+  }
+
   function nastavDelic(ev) {
     if (retusAktivni) return;
-    const cmp = $("#cmp");
-    const r = cmp.getBoundingClientRect();
+    const r = $("#cmp").getBoundingClientRect();
     if (!r.width) return;
-    cmp.style.setProperty("--x", omez(((ev.clientX - r.left) / r.width) * 100, 0, 100) + "%");
+    polohaDelice(((ev.clientX - r.left) / r.width) * 100);
+  }
+
+  function klavesyDelice(e) {
+    if (retusAktivni) return;
+    const akt = parseFloat($("#delic").getAttribute("aria-valuenow"));
+    const krok = e.shiftKey ? 10 : 2;
+    const mapa = {
+      ArrowLeft: akt - krok, ArrowRight: akt + krok, ArrowDown: akt - krok, ArrowUp: akt + krok,
+      PageDown: akt - 10, PageUp: akt + 10, Home: 0, End: 100, Enter: 50,
+    };
+    if (!(e.key in mapa)) return;
+    e.preventDefault();
+    e.stopPropagation(); // šipky by jinak přepnuly stránku
+    polohaDelice(mapa[e.key]);
   }
 
   // ---------------------------------------------------------------- výjimky stránek
@@ -669,7 +759,7 @@
     retusAktivni = zapnout;
     const cmp = $("#cmp");
     cmp.classList.toggle("retus", zapnout);
-    cmp.style.setProperty("--x", zapnout ? "0%" : "50%"); // při retuši jen vyčištěná verze
+    polohaDelice(zapnout ? 0 : 50); // při retuši jen vyčištěná verze
     zmerPlatnoRetuse();
     vykresliNastroje();
   }
@@ -763,12 +853,119 @@
     window.addEventListener("resize", zmerPlatnoRetuse);
   }
 
+  // ---------------------------------------------------------------- ruční rohy listu
+  function propojRohy() {
+    const okno = $("#rohy-okno");
+    const img = $("#img-rohy");
+    const cv = $("#cv-rohy");
+    const ctx = cv.getContext("2d");
+    let body = []; // [[x, y], ...] normalizované 0–1 vůči původnímu snímku
+    let tazeny = -1;
+
+    function vykresli() {
+      const r = img.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      cv.width = Math.max(1, Math.round(r.width * dpr));
+      cv.height = Math.max(1, Math.round(r.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, r.width, r.height);
+      const px = body.map(([x, y]) => [x * r.width, y * r.height]);
+      if (px.length > 1) {
+        ctx.strokeStyle = "rgba(255, 40, 40, 0.9)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        px.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        if (px.length === 4) ctx.closePath();
+        ctx.stroke();
+      }
+      px.forEach(([x, y], i) => {
+        ctx.fillStyle = "rgba(255, 40, 40, 0.95)";
+        ctx.beginPath();
+        ctx.arc(x, y, 7, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.font = "11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(String(i + 1), x, y + 4);
+      });
+      $("#btn-rohy-pouzit").disabled = body.length !== 4;
+      $("#rohy-napoveda").textContent = body.length < 4
+        ? `Klikněte na rohy listu (${body.length}/4); body lze přetáhnout.`
+        : "Rohy jsou zadány. Upravte je tažením, nebo klepněte na „Použít rohy“.";
+    }
+    const poloha = (e) => {
+      const r = img.getBoundingClientRect();
+      return [omez((e.clientX - r.left) / r.width, 0, 1), omez((e.clientY - r.top) / r.height, 0, 1)];
+    };
+    const nejblizsi = (e) => {
+      const r = img.getBoundingClientRect();
+      let nej = -1;
+      let nejD = 14;
+      body.forEach(([x, y], i) => {
+        const d = Math.hypot(x * r.width - (e.clientX - r.left), y * r.height - (e.clientY - r.top));
+        if (d < nejD) { nej = i; nejD = d; }
+      });
+      return nej;
+    };
+
+    async function otevri() {
+      if (aktualniId == null || exportBezi()) return;
+      if (retusAktivni) nastavRetus(false);
+      nastavBusy(true);
+      try {
+        const d = await post("/api/preview", { id: aktualniId, list: 0, syrove: true, ...nastaveni() });
+        await nactiObrazek(img, d.pred);
+        body = (d.rohy || []).map((b) => [b[0], b[1]]);
+        rohyOtevreno = true;
+        okno.hidden = false;
+        $("#btn-rohy").classList.add("on");
+        vykresli();
+      } catch (e) { $("#stat").textContent = e.message; }
+      finally { nastavBusy(false); }
+    }
+    function zavri() {
+      rohyOtevreno = false;
+      okno.hidden = true;
+      vykresliNastroje();
+    }
+    async function ulozRohy(rohy) {
+      if (aktualniId == null) return;
+      try {
+        await post("/api/pages/override", { ids: [aktualniId], rohy });
+        await nactiStav();
+        zavri();
+        await spustNahled();
+      } catch (e) { $("#stat").textContent = e.message; }
+    }
+
+    cv.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const i = nejblizsi(e);
+      if (i >= 0) { tazeny = i; cv.setPointerCapture(e.pointerId); return; }
+      if (body.length < 4) { body.push(poloha(e)); vykresli(); }
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (tazeny < 0) return;
+      body[tazeny] = poloha(e);
+      vykresli();
+    });
+    cv.addEventListener("pointerup", () => { tazeny = -1; });
+    cv.addEventListener("pointercancel", () => { tazeny = -1; });
+    window.addEventListener("resize", () => { if (rohyOtevreno) vykresli(); });
+
+    $("#btn-rohy").addEventListener("click", () => (rohyOtevreno ? zavri() : otevri()));
+    $("#btn-rohy-zavrit").addEventListener("click", zavri);
+    $("#btn-rohy-znovu").addEventListener("click", () => { body = []; vykresli(); });
+    $("#btn-rohy-pouzit").addEventListener("click", () => ulozRohy(body));
+    $("#btn-rohy-smazat").addEventListener("click", () => ulozRohy(null));
+  }
+
   // ---------------------------------------------------------------- předvolby
   const KLICE_PRESETU = {
     odzlouteni: "#sl-odzlouteni", jas: "#sl-jas", jadro: "#sl-jadro", bleed: "#sl-bleed", prah: "#sl-prah",
     ilustrace: "#sl-ilustrace",
     dvoustrany: "#chk-dvoustrany", deskew: "#chk-deskew", cernobile: "#chk-cernobile",
-    narovnat: "#chk-narovnat",
+    narovnat: "#chk-narovnat", desky: "#chk-desky", steny: "#chk-steny",
   };
 
   function hodnotyPresetu() {
@@ -784,6 +981,8 @@
     // starší vlastní předvolby tyto klíče neobsahují
     if (!("ilustrace" in h)) h = { ...h, ilustrace: 0 };
     if (!("narovnat" in h)) h = { ...h, narovnat: true };
+    if (!("desky" in h)) h = { ...h, desky: true };
+    if (!("steny" in h)) h = { ...h, steny: true };
     for (const [klic, sel] of Object.entries(KLICE_PRESETU)) {
       if (!(klic in h)) continue;
       const el = $(sel);
@@ -1010,13 +1209,21 @@
       aktualizuj();
       input.addEventListener("input", () => { aktualizuj(); naplanujNahled(); });
     });
-    ["#chk-dvoustrany", "#chk-orez", "#chk-narovnat", "#chk-deskew", "#chk-cernobile"].forEach((sel) =>
+    ["#chk-dvoustrany", "#chk-orez", "#chk-narovnat", "#chk-deskew", "#chk-desky", "#chk-steny", "#chk-cernobile"].forEach((sel) =>
       $(sel).addEventListener("change", () => naplanujNahled(100)));
     ["#in-dpi", "#in-kvalita"].forEach((sel) =>
       $(sel).addEventListener("change", () => { omezCislo($(sel)); naplanujNahled(100); }));
     $("#chk-ocr").addEventListener("change", (e) => { $("#ocr-jazyky").hidden = !e.target.checked; });
 
-    $("#chk-zoom").addEventListener("change", pouzijZoom);
+    $("#btn-zoom-plus").addEventListener("click", () => nastavZoom(dalsiUrovenZoomu(1)));
+    $("#btn-zoom-minus").addEventListener("click", () => nastavZoom(dalsiUrovenZoomu(-1)));
+    $("#btn-zoom-fit").addEventListener("click", () => nastavZoom(null));
+    $("#btn-zoom-1").addEventListener("click", () => nastavZoom(1));
+    $(".viewer").addEventListener("wheel", (e) => {
+      if (!(e.ctrlKey || e.metaKey) || $("#cmp").hidden) return;
+      e.preventDefault();
+      nastavZoom(dalsiUrovenZoomu(e.deltaY < 0 ? 1 : -1), { clientX: e.clientX, clientY: e.clientY });
+    }, { passive: false });
 
     $("#btn-vychozi").addEventListener("click", () => {
       // metadata knihy a název souboru se nemažou, resetují se jen parametry zpracování
@@ -1039,6 +1246,7 @@
     $("#btn-prev").addEventListener("click", () => jdiNaStranu(-1));
     $("#btn-next").addEventListener("click", () => jdiNaStranu(1));
     document.addEventListener("keydown", (e) => {
+      if (document.body.dataset.karta === "zlom") return; // klávesy patří kartě Knihařský zlom
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); jdiNaStranu(-1); }
@@ -1051,7 +1259,13 @@
         oznacRadky();
         return;
       }
+      if (e.key === "Escape" && rohyOtevreno) { $("#btn-rohy-zavrit").click(); return; }
       if (e.key === "Escape" && retusAktivni) { nastavRetus(false); return; }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !$("#dlg").open) {
+        if (e.key === "+" || e.key === "=") { e.preventDefault(); nastavZoom(dalsiUrovenZoomu(1)); return; }
+        if (e.key === "-" || e.key === "_") { e.preventDefault(); nastavZoom(dalsiUrovenZoomu(-1)); return; }
+        if (e.key === "0") { e.preventDefault(); nastavZoom(null); return; }
+      }
       if (e.key === "Delete") {
         if (exportBezi() || t.isContentEditable) return;
         smazStrany(cile());
@@ -1094,6 +1308,9 @@
       cmp.setPointerCapture(e.pointerId);
       nastavDelic(e);
     });
+    // fokus až po puštění tlačítka (při stisku by ho prohlížeč vrátil na <body>)
+    cmp.addEventListener("pointerup", () => { if (!retusAktivni) $("#delic").focus({ preventScroll: true }); });
+    $("#delic").addEventListener("keydown", klavesyDelice);
     cmp.addEventListener("pointermove", (e) => { if (!retusAktivni && cmp.hasPointerCapture(e.pointerId)) nastavDelic(e); });
 
     // soubory
@@ -1128,6 +1345,7 @@
     window.addEventListener("drop", async (e) => {
       const obslouzeno = e.defaultPrevented; // dropzona už soubory zpracovala
       e.preventDefault();
+      if (document.body.dataset.karta === "zlom") return; // na kartě zlomu se nahrává jen vlastní PDF
       if (obslouzeno || tazene.length || !e.dataTransfer?.types?.includes("Files")) return;
       nahrajSoubory(await souboryZDrop(e));
     });
@@ -1182,6 +1400,7 @@
   propojOvladani();
   propojPretahovani();
   propojRetus();
+  propojRohy();
   propojPresety();
   hlidejSpojeni();
   nactiPresety();

@@ -2,6 +2,43 @@ FolioRestorer - přehled verzí
 =============================
 (Verze 1.1 až 1.5 jsou zpětně očíslované podle jednotlivých kol úprav.)
 
+2.3  Čištění: (1) tmavé či barevné desky (látka, kůže, zlacený titul) se rozpoznají
+     a zůstanou původní (volba "Rozpoznat desky a nečistit je"); (2) stíny a utržené
+     cípy při okraji skeneru se nahradí papírem ("Odstranit stíny na okrajích");
+     (3) nalepené štítky a šedé podklady v chráněných oblastech se vyčistí jako zbytek
+     stránky (dříve zůstaly šedé skvrny); (4) světlý strojopis se při potlačení
+     prosvítání chrání podle ostrosti tahů, takže nemizí. Fotografie: nové tlačítko
+     "Rohy listu" - ručně zadáte čtyři rohy listu na snímku (např. otevřená kniha),
+     list se vyřízne a narovná. Stránku bez čištění lze nechat tlačítkem "Bez čištění".
+2.2  Nová karta "2. Knihařský zlom" (imposice) vedle karty Čištění. Z vyčištěného PDF
+     (nebo z vlastního nahraného PDF) skládá tiskové archy: Folio, Quarto, Octavo,
+     Sextodecimo, malá rozvržení Petite / Small / Little / Tiny / Mini a Zine na jeden
+     list. Pořadí stran i otočení o 180° se nepočítá z tabulek, ale simuluje se
+     skutečné skládání archu (ohyb po ohybu), takže sedí i hřbet a návod ke skládání
+     se generuje ze stejného programu ohybů. Dále: formát archu a vlastní rozměr,
+     duplex / jednostranný tisk a osa překlopení, měřítko a umístění stránky, okraje,
+     předsádky, prázdné strany na zadaných pozicích, složky (standardní, brožura,
+     lepená vazba, vlastní délky), kompenzace tloušťky papíru (creep), značky (ohyby,
+     řezy, hranice hřbetu, pořadí složek, šití), informační lišta (počty stran,
+     archů, složek), náhled jen vybraných archů s upozorněním na zastaralý náhled,
+     stažení 1. zkušebního archu, předvolby zlomu (vestavěné i vlastní), výstup jako
+     souhrnné PDF a/nebo PDF složek (ZIP). Vstupy (rozsahy, délky složek) se parsují
+     bezpečně s limity, nahrané PDF se kontroluje (%PDF-, místo na disku, úklid).
+     Na kartě zlomu nejsou aktivní klávesové zkratky karty Čištění (Delete apod.).
+2.1  Zvětšení náhledu: tlačítka lupy + a −, 1:1, Celá stránka, Ctrl + kolečko a klávesy
+     + − 0 (místo zaškrtávátka "Skutečná velikost"). Hláška "Počítám náhled…" je nově
+     uprostřed náhledu s kolečkem. Papír uvnitř chráněných ilustrací (desky, profily,
+     tabulky na žlutém papíru) se čistí jako zbytek stránky, text a linky v tabulkách
+     jsou bez žlutého nádechu; barevný obsah a šrafy zůstávají chráněné. Šedé a bílé
+     stránky (fotografie) se zpracovávají jako dosud. Bezpečnost: kontrola Sec-Fetch-Site
+     u API, hlavičky Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy
+     a Permissions-Policy.
+2.0  Dělicí čára PŘED / PO má madlo se šipkami a jde ovládat klávesnicí (šipky ±2 %,
+     Shift + šipky ±10 %, Home / End = okraje, Enter = 50 %) a čtečkou obrazovky
+     (role slider). Změna volby "Sjednotit rozměr" a nastavení OCR po exportu skryje
+     zastaralé tlačítko Stáhnout PDF. Po smazání zobrazené stránky se vypne retuš
+     a vynuluje její počitadlo. Formáty souborů jsou opět vidět v zóně pro nahrávání.
+     Drobné úpravy kódu: bezpečnější mazání dočasného souboru, rozbalení rozměrů obrázku.
 1.9  Strany PDF s nesmyslně velkým rozměrem (u zkoušeného PDF 25×38 palců) se vykreslují
      jako běžná knižní strana, ne na desítky megapixelů. Čisticí prahy se odvozují od
      DPI a u takových stran byly asi třikrát příliš malé, takže se šedé fotografie na

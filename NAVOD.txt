@@ -1,4 +1,4 @@
-FolioRestorer - webové rozhraní (verze 1.7)
+FolioRestorer - webové rozhraní (verze 2.3)
 ===========================================
 
   Číslo verze je vidět v záhlaví okna a po spuštění v konzoli; přehled změn je
@@ -45,14 +45,19 @@ Použití
                             prstu; místo se vyplní okolním papírem (cv2.inpaint).
                             Retuš dělejte jako poslední krok (otočení stránky retuš zruší): změna nastavení
                             narovnání nebo ořezu posune geometrii stránky.
-  4. V náhledu táhněte myší pro srovnání PŘED / PO. U dvoustran přepínejte
-     Levý / Pravý list. "Skutečná velikost" ukáže detaily 1:1.
+  4. V náhledu táhněte myší za madlo se šipkami pro srovnání PŘED / PO (lze ho
+     ovládat i klávesnicí: šipky ±2 %, Shift + šipky ±10 %, Home / End, Enter = 50 %). U dvoustran přepínejte
+     Levý / Pravý list. Lupou + / − (nebo Ctrl + kolečko, klávesy + − 0)
+     náhled zvětšíte; 1:1 ukáže detaily v plné velikosti.
      Posuvník "Šetrné čištění ilustrací" (výchozí 40 %) zesvětlí zažloutlý
      papír uvnitř obrázků; šrafování a sytě vybarvené plochy zůstanou zachované.
      Nepovede-li se to, vraťte jednu stránku tlačítkem "Původní ilustrace".
      Volba "Narovnat fotografované strany" (výchozí zapnuto) u stran vyfocených
      pod úhlem narovná perspektivu (když je kolem listu vidět pozadí) a zvlněné či
      natočené řádky textu, např. prohnutí u vazby. Rovné skeny nechává beze změny.
+     Rohy listu: u fotografie listu, který je v záběru s okolím (otevřená kniha, jiná
+     kniha, podložka), klepněte na "Rohy listu", klikněte na čtyři rohy listu (body lze
+     přetáhnout) a "Použít rohy". List se vyřízne a narovná do obdélníku.
      Barevné desky, tabulky a velké barevné plochy (pruh na obálce) se chrání
      před odžloutnutím automaticky.
   5. Posuvníky vpravo laďte ručně, nebo zvolte předvolbu (vestavěné jsou jen
@@ -67,6 +72,22 @@ Použití
   7. Program ukončíte tlačítkem "Ukončit program" (nebo zavřením černého
      okna s konzolí). Po ukončení se okno konzole zavře samo. Po zavření
      prohlížeče se program sám ukončí do 10 minut.
+
+Karta "Knihařský zlom" (imposice)
+  Přepnete ji záložkou vpravo nahoře. Z hotového PDF vyrobí tiskové archy ke
+  složení do knihy.
+  1. Zdroj: vyčištěné PDF z karty Čištění (musí být nejdřív exportované), nebo
+     "Vlastní PDF" (přetáhněte soubor do rámečku; ověří se hlavička %PDF-).
+  2. Zvolte formát archu, styl zlomu (Folio, Quarto, Octavo...) a způsob tisku.
+     Pod stylem se zobrazí návod ke skládání přesně pro vybrané rozvržení.
+  3. Tlačítkem "Náhled PDF" zobrazíte vybrané archy (výchozí "1-2"). Změníte-li
+     nastavení, objeví se upozornění, že náhled je zastaralý.
+  4. Před velkým tiskem si vždy vytiskněte "1. zkušební arch": ověříte, zda líc
+     sedí s rubem. Nesedí-li, přepněte "Překlápění rubu".
+  5. "Vygenerovat PDF zlomu" vytvoří souhrnné PDF a/nebo PDF jednotlivých složek
+     (ZIP). Při jednostranném tisku jdou nejdřív všechny líce, pak všechny rubové strany.
+  Malá rozvržení (Petite až Mini) a Zine jsou vlastní fyzikálně správná
+  uspořádání; vždy je zkuste nejdřív na zkušebním archu.
 
 OCR (volitelné)
   Je potřeba nainstalovat program Tesseract a jazykové balíčky:

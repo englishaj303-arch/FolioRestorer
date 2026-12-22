@@ -1,0 +1,19 @@
+# Nastavení lintrů projektu. Spuštění: ruff check .   |   flake8   |   bandit -r . -c .bandit
+line-length = 100
+target-version = "py310"
+
+[lint]
+# E,F,W = pycodestyle/pyflakes, B = bugbear, S = bandit, BLE = široké výjimky, SIM = zjednodušení
+select = ["E", "F", "W", "B", "S", "BLE", "SIM", "C90"]
+ignore = [
+    "S101",   # assert se v programu nepoužívá
+    "S404",   # import subprocess je záměrný (volání Tesseractu, argumenty jako seznam)
+    "SIM105", # try/except/pass je u dílčích kroků záměrné a je okomentované (# nosec)
+]
+
+[lint.mccabe]
+max-complexity = 30  # nejsložitější funkce (zpracuj_vstupy_do_pdf_paralelne aj.) mají 20–30
+
+[lint.per-file-ignores]
+"server.py" = ["S104"]  # server se záměrně váže jen na 127.0.0.1
+"imposition.py" = ["E501"]  # tabulky a kreslicí volání jsou čitelnější na jednom řádku

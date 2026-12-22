@@ -12,10 +12,14 @@
 
   <header class="topbar">
     <h1>FolioRestorer <small>čištění skenů starých tisků</small> <small id="verze" class="verze"></small></h1>
+    <nav class="karty" role="tablist" aria-label="Karty programu">
+      <button id="tab-cisteni" class="karta on" type="button" role="tab" aria-selected="true" aria-controls="pohled-cisteni" data-karta="cisteni">1. Čištění a export</button>
+      <button id="tab-zlom" class="karta" type="button" role="tab" aria-selected="false" aria-controls="pohled-zlom" data-karta="zlom">2. Knihařský zlom</button>
+    </nav>
     <button id="btn-konec" class="ghost" type="button">Ukončit program</button>
   </header>
 
-  <main class="layout">
+  <main class="layout" id="pohled-cisteni" role="tabpanel" aria-labelledby="tab-cisteni">
     <!-- LEVÝ PANEL: vstupy a pořadí stránek -->
     <aside class="panel panel-strany">
       <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="Nahrání vstupních souborů">
@@ -62,7 +66,12 @@
           <button type="button" data-list="0" class="on" aria-pressed="true">Levý list</button>
           <button type="button" data-list="1" aria-pressed="false">Pravý list</button>
         </div>
-        <label class="chk"><input type="checkbox" id="chk-zoom"> Skutečná velikost</label>
+        <div class="zoom-skupina" role="group" aria-label="Zvětšení náhledu">
+          <button id="btn-zoom-minus" class="ikona" type="button" title="Zmenšit náhled (klávesa −, Ctrl + kolečko)" aria-label="Zmenšit náhled" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5M7.5 10h5"/></svg></button>
+          <button id="btn-zoom-fit" class="zoom-popis" type="button" title="Přizpůsobit celé stránce (klávesa 0)">Celá stránka</button>
+          <button id="btn-zoom-plus" class="ikona" type="button" title="Zvětšit náhled (klávesa +, Ctrl + kolečko)" aria-label="Zvětšit náhled"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5M7.5 10h5M10 7.5v5"/></svg></button>
+          <button id="btn-zoom-1" type="button" title="Skutečná velikost: 1 pixel obrázku = 1 pixel obrazovky">1:1</button>
+        </div>
       </div>
 
       <div class="toolbar nastroje" id="nastroje-strany">
@@ -70,6 +79,7 @@
         <button id="btn-nedelit" type="button" class="tg" title="Dvoustranu nerozdělovat (mapy, rytiny přes obě strany)">Nedělit dvoustranu</button>
         <button id="btn-original" type="button" class="tg" title="Stránku nečistit, jen zařadit (barevná obálka, předsádka)">Bez čištění</button>
         <button id="btn-puvodni-ilustrace" type="button" class="tg" title="Text vyčistit, ale ilustrace na této stránce nechat v původním stavu (když se šetrné čištění nepovedlo)">Původní ilustrace</button>
+        <button id="btn-rohy" type="button" class="tg" title="Ručně určit čtyři rohy listu na fotografii (vyříznutí a narovnání listu z okolí, např. otevřené knihy)">Rohy listu</button>
         <button id="btn-otocit-l" type="button" title="Otočit o 90° doleva">⟲ 90°</button>
         <button id="btn-otocit-p" type="button" title="Otočit o 90° doprava">⟳ 90°</button>
         <span id="lbl-otoceni" class="muted maly"></span>
@@ -88,11 +98,35 @@
         <div id="cmp" class="cmp" hidden>
           <img id="img-po" alt="Vyčištěná stránka (PO)" draggable="false">
           <img id="img-pred" alt="Originál (PŘED)" draggable="false">
-          <div class="delic"></div>
+          <div id="delic" class="delic" role="slider" tabindex="0" aria-orientation="horizontal"
+               aria-label="Dělicí čára PŘED a PO (šipky vlevo a vpravo ji posouvají)"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"
+               aria-valuetext="50 %: vlevo originál, vpravo vyčištěná stránka">
+            <span class="madlo" aria-hidden="true"><svg viewBox="0 0 48 32">
+              <path d="M24 3v26M20 16H7M12 10l-6 6 6 6M28 16h13M36 10l6 6-6 6"/>
+            </svg></span>
+          </div>
           <span class="tag l">PŘED</span><span class="tag r">PO</span>
           <canvas id="cv-retus" aria-label="Plátno retuše"></canvas>
         </div>
-        <div id="nahled-busy" class="busy" hidden>Počítám náhled…</div>
+        <div id="rohy-okno" class="rohy-okno" hidden>
+          <div class="rohy-lista">
+            <span id="rohy-napoveda" class="maly">Klikněte na čtyři rohy listu; body lze přetáhnout.</span>
+            <button id="btn-rohy-pouzit" type="button" class="primary" disabled>Použít rohy</button>
+            <button id="btn-rohy-znovu" type="button">Začít znovu</button>
+            <button id="btn-rohy-smazat" type="button">Zrušit rohy listu</button>
+            <button id="btn-rohy-zavrit" type="button">Zavřít (Esc)</button>
+          </div>
+          <div class="rohy-stage">
+            <div class="rohy-obal">
+              <img id="img-rohy" alt="Původní snímek pro určení rohů listu" draggable="false">
+              <canvas id="cv-rohy" aria-label="Plátno pro rohy listu"></canvas>
+            </div>
+          </div>
+        </div>
+        <div id="nahled-busy" class="busy" role="status" aria-live="polite" hidden>
+          <div class="busy-karta"><span class="spinner" aria-hidden="true"></span><span>Počítám náhled…</span></div>
+        </div>
       </div>
       <div id="stat" class="stat">Tip: táhněte myší po náhledu pro posun dělicí čáry PŘED / PO.</div>
     </section>
@@ -139,6 +173,8 @@
         <label class="chk"><input type="checkbox" id="chk-orez"> Odříznout černé okraje skeneru</label>
         <label class="chk" title="U stran vyfocených pod úhlem narovná perspektivu a zvlněné či natočené řádky (prohnutí u vazby). Rovné skeny nechává beze změny."><input type="checkbox" id="chk-narovnat" checked> Narovnat fotografované strany</label>
         <label class="chk"><input type="checkbox" id="chk-deskew" checked> Srovnat náklon (deskew)</label>
+        <label class="chk" title="Tmavé nebo barevné desky (látka, kůže, zlacený titul) se nečistí na papír, ale zůstanou původní. Jednotlivou stránku lze vždy nechat bez čištění tlačítkem nad náhledem."><input type="checkbox" id="chk-desky" checked> Rozpoznat desky a nečistit je</label>
+        <label class="chk" title="Tmavé jednolité pruhy a cípy při okraji snímku (stín či pozadí skeneru, utržený okraj listu) se nahradí papírem."><input type="checkbox" id="chk-steny" checked> Odstranit stíny na okrajích skeneru</label>
         <label class="chk"><input type="checkbox" id="chk-cernobile"> Černobílý výstup (stupně šedi)</label>
       </fieldset>
 
@@ -176,6 +212,172 @@
     </aside>
   </main>
 
+  <!-- KARTA 2: KNIHAŘSKÝ ZLOM -->
+  <main class="layout-zlom" id="pohled-zlom" role="tabpanel" aria-labelledby="tab-zlom" hidden>
+    <aside class="zl-panel zl-nastaveni">
+      <fieldset>
+        <legend>Předvolba zlomu</legend>
+        <select id="zl-sel-preset" aria-label="Předvolba zlomu"></select>
+        <div class="row2">
+          <button id="zl-preset-uloz" type="button">Uložit jako…</button>
+          <button id="zl-preset-smaz" type="button" disabled>Smazat</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>1. Zdroj</legend>
+        <label class="zl-chk"><input type="radio" name="zl-zdroj" value="export" data-k="zdroj" checked> Vyčištěné PDF z karty Čištění</label>
+        <label class="zl-chk"><input type="radio" name="zl-zdroj" value="vlastni" data-k="zdroj"> Vlastní PDF</label>
+        <div id="zl-vlastni" class="zl-vlastni" hidden>
+          <div id="zl-drop" class="zl-drop" tabindex="0" role="button" aria-label="Nahrát vlastní PDF">Přetáhněte sem PDF nebo klikněte</div>
+          <input type="file" id="zl-in-soubor" accept=".pdf,application/pdf" hidden>
+          <div class="row2"><button id="zl-smaz-zdroj" type="button" hidden>Odebrat nahrané PDF</button></div>
+        </div>
+        <p id="zl-zdroj-stav" class="muted maly zl-p"></p>
+        <label class="zl-pole">Rozsah stránek <small>(prázdné = vše, např. 1-8, 11, 15-20)</small>
+          <input type="text" data-k="rozsahStranek" maxlength="500" autocomplete="off"></label>
+        <label class="zl-pole">Otočení zdrojových stránek
+          <select data-k="zdrojOtaceni">
+            <option value="none">Beze změny</option>
+            <option value="rot_cw_90">Všechny o 90° doprava</option>
+            <option value="rot_ccw_90">Všechny o 90° doleva</option>
+            <option value="odd_cw_even_ccw">Liché doprava, sudé doleva</option>
+            <option value="odd_ccw_even_cw">Liché doleva, sudé doprava</option>
+          </select></label>
+        <label class="zl-pole">Výstup
+          <select data-k="rezimVystupu">
+            <option value="both">Souhrnné PDF + PDF každé složky (ZIP)</option>
+            <option value="aggregated">Jedno souhrnné PDF</option>
+            <option value="signatures">Jen PDF jednotlivých složek (ZIP)</option>
+          </select></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. Papír a tisk</legend>
+        <label class="zl-pole">Formát tiskového archu
+          <select id="zl-papir" data-k="papir"></select></label>
+        <div id="zl-vlastni-papir" class="zl-mriz3" hidden>
+          <label class="zl-pole">Šířka <input type="number" data-k="vlastniPapir.sirka" min="1" max="20000" step="0.1"></label>
+          <label class="zl-pole">Výška <input type="number" data-k="vlastniPapir.vyska" min="1" max="20000" step="0.1"></label>
+          <label class="zl-pole">Jednotka
+            <select data-k="jednotka"><option value="mm">mm</option><option value="pt">pt</option></select></label>
+        </div>
+        <label class="zl-chk"><input type="checkbox" data-k="rotaceArchu90"> Otočit arch o 90° (na šířku)</label>
+        <label class="zl-pole">Tisk
+          <select data-k="typTisku">
+            <option value="duplex">Oboustranný (duplex)</option>
+            <option value="single">Jednostranný (líc všech archů, pak rub)</option>
+          </select></label>
+        <label class="zl-pole">Překlápění rubu
+          <select data-k="preklopeni">
+            <option value="svisla">Kolem svislé osy (po delší hraně)</option>
+            <option value="vodorovna">Kolem vodorovné osy (po kratší hraně)</option>
+          </select></label>
+        <p class="napoveda">Nesedí-li líc s rubem, přepněte překlápění a ověřte to „zkušebním archem“.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>3. Styl zlomu</legend>
+        <select id="zl-styl" data-k="stylZlomu" aria-label="Styl zlomu"></select>
+        <ol id="zl-navod" class="zl-navod"></ol>
+        <ul id="zl-poznamky" class="zl-poznamky"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>4. Stránka na archu</legend>
+        <label class="zl-pole">Měřítko
+          <select data-k="meritkoStranky">
+            <option value="keep_proportional">Přizpůsobit buňce (zachovat poměr)</option>
+            <option value="original">Původní velikost (ořez přesahu)</option>
+            <option value="stretch_to_fit">Roztáhnout na celou buňku</option>
+          </select></label>
+        <label class="zl-pole">Umístění
+          <select data-k="poziceStranky">
+            <option value="centered">Na střed</option>
+            <option value="snug_against_binding_edge">Těsně ke hřbetu</option>
+          </select></label>
+        <div class="zl-mriz2">
+          <label class="zl-pole">Přední okraj (pt) <input type="number" data-k="okraje.foreEdge" step="1"></label>
+          <label class="zl-pole">Hřbetní okraj (pt) <input type="number" data-k="okraje.binding" step="1"></label>
+          <label class="zl-pole">Horní okraj (pt) <input type="number" data-k="okraje.top" step="1"></label>
+          <label class="zl-pole">Dolní okraj (pt) <input type="number" data-k="okraje.bottom" step="1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>5. Složky a prázdné strany</legend>
+        <label class="zl-pole">Formát složek
+          <select id="zl-sl-format" data-k="slozky.format">
+            <option value="standard">Standardní (pevný počet archů ve složce)</option>
+            <option value="booklet">Brožura (všechny archy v jedné složce)</option>
+            <option value="perfectbound">Lepená vazba (každý arch zvlášť)</option>
+            <option value="custom">Vlastní délky složek</option>
+          </select></label>
+        <label class="zl-pole" id="zl-sl-std">Archů ve složce
+          <input type="number" data-k="slozky.standardniDelka" min="1" max="128" step="1"></label>
+        <label class="zl-pole" id="zl-sl-vl" hidden>Délky složek <small>(např. 4, 4, 2; opakuje se)</small>
+          <input type="text" data-k="slozky.vlastniText" maxlength="300" autocomplete="off"></label>
+        <label class="zl-pole">Předsádky (listy na začátku i konci)
+          <input type="number" data-k="flyleafs" min="0" max="64" step="1"></label>
+        <label class="zl-pole">Vložit prázdné strany před pozice <small>(např. 1, 5; 1 = před první stránku)</small>
+          <input type="text" data-k="prazdnePozice" maxlength="300" autocomplete="off"></label>
+        <p class="napoveda">První stránka knihy vždy leží na pravé (liché) straně. Pro prázdnou stranu před titulním listem zadejte pozici 1, pro prázdnou rubovou stranu za ním pozici 2.</p>
+        <label class="zl-pole">Kompenzace tloušťky papíru <small>(creep, pt na arch)</small>
+          <input type="number" data-k="creepPt" min="0" max="50" step="0.05"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>6. Značky</legend>
+        <label class="zl-chk"><input type="checkbox" data-k="znacky.foldlines"> Linie ohybů</label>
+        <label class="zl-chk"><input type="checkbox" data-k="znacky.cutlines"> Řezné značky</label>
+        <label class="zl-chk"><input type="checkbox" data-k="znacky.spineBounds"> Hranice hřbetu</label>
+        <label class="zl-chk"><input type="checkbox" data-k="znacky.signatureOrder"> Pořadí složek (schodová značka)</label>
+        <label class="zl-chk"><input type="checkbox" data-k="znacky.sewing.povoleno"> Značky pro šití</label>
+        <div id="zl-sewing" class="zl-mriz3" hidden>
+          <label class="zl-pole">Okraj (pt) <input type="number" data-k="znacky.sewing.okrajPt" min="0" max="2000" step="1"></label>
+          <label class="zl-pole">Počet bodů <input type="number" data-k="znacky.sewing.pocetBodu" min="1" max="30" step="1"></label>
+          <label class="zl-pole">Šířka pásky (pt) <input type="number" data-k="znacky.sewing.sirkaPaskyPt" min="0" max="500" step="1"></label>
+        </div>
+      </fieldset>
+
+      <button id="zl-vychozi" class="link" type="button">Obnovit výchozí nastavení</button>
+    </aside>
+
+    <section class="zl-stred">
+      <div id="zl-info" class="zl-info" role="status" aria-live="polite"></div>
+      <div id="zl-rozmery" class="zl-rozmery muted maly"></div>
+      <ul id="zl-varovani" class="zl-varovani" hidden></ul>
+
+      <div class="zl-nahled-nastroje">
+        <label class="zl-inline">Náhled
+          <select data-k="nahled.rezim">
+            <option value="selected">jen vybrané archy</option>
+            <option value="all">všechny archy (max. 40)</option>
+          </select></label>
+        <label class="zl-inline" id="zl-vybrane-obal">Archy
+          <input type="text" data-k="nahled.vybraneArchy" maxlength="200" size="10" autocomplete="off"></label>
+        <button id="zl-btn-nahled" type="button" class="primary">Náhled PDF</button>
+        <button id="zl-btn-test" type="button" title="Vygeneruje jen první arch pro zkušební tisk (kontrola soutisku líce a rubu)">Stáhnout 1. zkušební arch</button>
+      </div>
+      <div id="zl-zastarale" class="zl-zastarale" role="alert" hidden>Náhled neodpovídá aktuálnímu nastavení. Vygenerujte ho znovu.</div>
+
+      <div id="zl-nahled" class="zl-nahled">
+        <p class="empty">Klepněte na „Náhled PDF“ pro zobrazení vybraných archů.</p>
+      </div>
+
+      <div class="zl-akce">
+        <div id="zl-stav" class="status" role="status" aria-live="polite" hidden></div>
+        <progress id="zl-pg" max="100" value="0" hidden></progress>
+        <details id="zl-job-varovani" hidden><summary></summary><ul></ul></details>
+        <div class="zl-tlacitka">
+          <button id="zl-btn-gen" type="button" class="primary">Vygenerovat PDF zlomu</button>
+          <button id="zl-btn-zrusit" type="button" hidden>Zrušit</button>
+          <button id="zl-btn-stahnout" type="button" class="primary" hidden>Stáhnout výsledek</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
   <dialog id="dlg" aria-labelledby="dlg-text">
     <p id="dlg-text"></p>
     <input type="text" id="dlg-input" maxlength="60" autocomplete="off" hidden aria-label="Zadejte hodnotu">
@@ -186,5 +388,6 @@
   </dialog>
 
   <script src="/static/app.js"></script>
+  <script src="/static/zlom.js"></script>
 </body>
 </html>

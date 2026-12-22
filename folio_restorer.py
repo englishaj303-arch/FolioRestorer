@@ -14,7 +14,7 @@ import time
 import warnings
 
 import cv2
-import pymupdf  # PyMuPDF (od verze 1.24.3 se importuje jako pymupdf; starý název fitz je zastaralý)
+import pymupdf  # PyMuPDF; od verze 1.24.3 se importuje jako pymupdf (název fitz je zastaralý)
 import img2pdf
 import numpy as np
 from PIL import Image, ImageOps
@@ -24,16 +24,18 @@ from PIL import Image, ImageOps
 Image.MAX_IMAGE_PIXELS = 250_000_000
 
 # Bezpečnostní limit proti vyčerpání RAM (Decompression Bomb) při obřích stranách PDF
+MIN_NADECH_PAPIRU = 6.0  # nejmenší barevný nádech papíru (a*, b*), při němž se papír uvnitř ilustrací čistí
 MAX_ROZUMNA_DELKA_STRANY_PALCE = 30.0  # delší strana stránky PDF, nad kterou je rozměr nesmyslný
 CILOVA_DELKA_NESMYSLNE_STRANY_PALCE = 12.0  # na tuto délku se taková strana přepočte
 MAX_PIXELU_NA_STRANKU = 60_000_000  # cca 60 Mpx (~180 MB v RGB)
 MIN_ROZMER_STRANKY_PX = 16
-VERZE = "1.9"  # číslo verze programu (viz CHANGELOG.txt)
+VERZE = "2.3"  # číslo verze programu (viz CHANGELOG.txt)
 
 # Rozlišení textu a ilustrace v masce (hodnoty pro referenčních 250 DPI):
 # komponenta širší / vyšší než tyto meze se v běžném textu nevyskytuje.
 VELKA_KOMPONENTA_SIRKA_PX = 250
 VELKA_KOMPONENTA_VYSKA_PX = 80
+KONTRAST_TENKEHO_TAHU = 38.0  # tah tmavší o tolik než okolí je text, ne prosvítání
 HUSTOTA_ILUSTRACE = 0.33  # podíl inkoustu v obdélníku, nad nímž jde vždy o ilustraci
 MAX_PIXELU_NACTENI = 120_000_000  # tvrdý limit pro načtení obrázku (RAM)
 
@@ -386,6 +388,18 @@ def potlac_prosvitani(
     jadro_hlavniho_textu = (l_normalizovane < (prah_duchu - 25.0)).astype(
         np.uint8
     ) * 255
+    # Světlý strojopis (vybledlá páska, kopie) je jako celek světlejší než práh, ale tenké
+    # tahy jsou ostré a výrazně tmavší než okolní papír; prosvítající „duchy“ jsou naopak
+    # rozmazané a slabě kontrastní. Takové tahy se proto také chrání (černý klobouk = rozdíl
+    # mezi uzavřením a obrazem, tedy tmavost úzkých tahů vůči okolí).
+    k_tahu = _licha(11 * meritko, 5)
+    tenky_tah = cv2.morphologyEx(
+        l_normalizovane.astype(np.float32), cv2.MORPH_BLACKHAT,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_tahu, k_tahu)),
+    )
+    jadro_hlavniho_textu = np.maximum(
+        jadro_hlavniho_textu, (tenky_tah > KONTRAST_TENKEHO_TAHU).astype(np.uint8) * 255
+    )
     k_ochrany = _licha(5 * meritko)
     kernel_ochrana = cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (k_ochrany, k_ochrany)
@@ -595,6 +609,214 @@ def vycisti_ilustrace_setrne(
     )
 
 
+def _hladky_krok(x: np.ndarray, od: float, do: float) -> np.ndarray:
+    """0 pro x <= od, 1 pro x >= do, mezi tím plynule."""
+    t = np.clip((x - od) / max(do - od, 1e-6), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def vyjmi_papir_z_ochrany(
+    maska: np.ndarray,
+    l_ch: np.ndarray,
+    a_ch: np.ndarray,
+    b_ch: np.ndarray,
+    l0: float,
+    a0: float,
+    b0: float,
+) -> np.ndarray:
+    """Z masky chráněných ilustrací vyjme papír, aby se čistil jako zbytek stránky.
+
+    Chráněná plocha je obdélník či jiný tvar kolem ilustrace; papír v ní (u desek mezi
+    horninami, v rozích ořezaných fotografií, v tabulkách) by jinak zůstal žlutý či šedý.
+    Za papír se bere hladká plocha s barvou a jasem blízkými papíru stránky, která souvisí
+    s papírem mimo ilustraci (i přes tenký rámeček). Barevný a tmavý obsah a plochy
+    s texturou (šrafy, rastr) zůstávají chráněné. Bez papíru mimo ilustrace (obraz přes
+    celou stránku) se maska nemění.
+    """
+    if not np.any(maska > 0.1):
+        return maska
+    if float(np.hypot(a0 - 128.0, b0 - 128.0)) < MIN_NADECH_PAPIRU:
+        # Papír bez barevného nádechu (šedá či bílá stránka) nelze od světlého obsahu fotografií
+        # spolehlivě odlišit; světlé části snímků by se vybílily. Taková strana se nemění.
+        return maska
+    vyska, sirka = maska.shape
+    mensi = min(1.0, 1200.0 / max(vyska, sirka))
+
+    def zmensi(kanal):
+        return cv2.resize(kanal.astype(np.float32), None, fx=mensi, fy=mensi,
+                          interpolation=cv2.INTER_AREA)
+
+    l_s, a_s, b_s, m_s = zmensi(l_ch), zmensi(a_ch), zmensi(b_ch), zmensi(maska)
+    l_s = cv2.GaussianBlur(l_s, (0, 0), 1.0)
+    odchylka_barvy = np.hypot(a_s - a0, b_s - b0)
+    tmavsi = l0 - l_s
+    textura = cv2.GaussianBlur(np.abs(l_s - cv2.GaussianBlur(l_s, (0, 0), 1.5)), (0, 0), 2.0)
+    papir = ((1.0 - _hladky_krok(odchylka_barvy, 7.0, 15.0))
+             * (1.0 - _hladky_krok(tmavsi, 14.0, 32.0))
+             * (1.0 - _hladky_krok(textura, 3.0, 8.0)))
+    # souvislost s papírem mimo ilustrace; tenké čáry (rámeček) se pro tento účel přemostí
+    k = max(3, int(round(0.006 * l_s.shape[1]))) | 1
+    spojeny = cv2.morphologyEx((papir > 0.5).astype(np.uint8), cv2.MORPH_CLOSE,
+                               cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    pocet, popisky = cv2.connectedComponents(spojeny, connectivity=8)
+    zdroje = (spojeny > 0) & (m_s < 0.1)
+    if pocet <= 1 or not np.any(zdroje):
+        return maska
+    platne = np.unique(popisky[zdroje])
+    platne = platne[platne > 0]
+    souvisi = np.isin(popisky, platne).astype(np.float32)
+    vaha_s = papir * cv2.GaussianBlur(souvisi, (0, 0), 1.5)
+
+    # Text a linky ležící na papíru (tabulky, popisky) se čistí také jako text, aby neměly
+    # žlutý nádech. Šrafy, rastr fotografií a barevný obsah zůstávají chráněné: jejich okolí
+    # není převážně papír.
+    kt = max(5, int(round(0.008 * l_s.shape[1]))) | 1
+    tenke = cv2.morphologyEx(l_s, cv2.MORPH_CLOSE,
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt))) - l_s
+    tenke = _hladky_krok(tenke, 18.0, 40.0)
+    podil_papiru = cv2.GaussianBlur((papir > 0.5).astype(np.float32), (0, 0),
+                                    0.010 * l_s.shape[1])
+    barevnost = np.hypot(a_s - 128.0, b_s - 128.0)
+    inkoust = (tenke * _hladky_krok(podil_papiru, 0.55, 0.80)
+               * (1.0 - _hladky_krok(barevnost, 35.0, 55.0)))
+    inkoust = np.clip(cv2.GaussianBlur(inkoust, (0, 0), 1.2) * 1.6, 0.0, 1.0)
+
+    vaha = cv2.resize(np.maximum(vaha_s, inkoust), (sirka, vyska),
+                      interpolation=cv2.INTER_LINEAR)
+    return maska * (1.0 - np.clip(vaha, 0.0, 1.0))
+
+
+def vyjmi_lokalni_papir(
+    maska: np.ndarray, l_ch: np.ndarray, a_ch: np.ndarray, b_ch: np.ndarray, l0: float,
+) -> np.ndarray:
+    """Z chráněných oblastí vyjme papír s vlastním odstínem (nalepené štítky, razítka, šedé pruhy).
+
+    Chráněná oblast (např. rukopis přes psaný text) může ležet na šedším či jinak tónovaném
+    podkladu, než má zbytek stránky; globální vyjmutí papíru ho nepozná a podklad by zůstal
+    jako šedá skvrna. Papír se proto odhaduje pro každou oblast zvlášť (světlé 85. percentil)
+    a bere se hladká plocha s jasem a barvou blízkou tomuto lokálnímu papíru. Oblast se mění
+    jen když je dost světlá, nebarevná, převážně hladká a obsahuje tenké tmavé tahy (text),
+    takže fotografie, tmavé a barevné plochy zůstávají beze změny.
+    """
+    if not np.any(maska > 0.3):
+        return maska
+    vyska, sirka = maska.shape
+    mensi = min(1.0, 1200.0 / max(vyska, sirka))
+
+    def zmensi(kanal):
+        return cv2.resize(kanal.astype(np.float32), None, fx=mensi, fy=mensi,
+                          interpolation=cv2.INTER_AREA)
+
+    l_s, a_s, b_s, m_s = zmensi(l_ch), zmensi(a_ch), zmensi(b_ch), zmensi(maska)
+    l_s = cv2.GaussianBlur(l_s, (0, 0), 1.0)
+    textura = cv2.GaussianBlur(np.abs(l_s - cv2.GaussianBlur(l_s, (0, 0), 1.5)), (0, 0), 2.0)
+    kt = max(5, int(round(0.008 * l_s.shape[1]))) | 1
+    tenke = cv2.morphologyEx(l_s, cv2.MORPH_CLOSE,
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt))) - l_s
+    chraneno = m_s > 0.5
+    glatke = (chraneno & (textura < 4.0) & (l_s >= max(140.0, 0.6 * l0))).astype(np.uint8)
+    glatke = cv2.morphologyEx(glatke, cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt)))
+    pocet, popisky = cv2.connectedComponents(glatke, connectivity=8)
+    vaha = np.zeros_like(l_s)
+    minimum = 0.0015 * l_s.size
+    for i in range(1, pocet):
+        oblast = popisky == i
+        if oblast.sum() < minimum:
+            continue
+        jadro = oblast & (textura < 4.0)
+        if not np.any(jadro):
+            continue
+        l_loc = float(np.median(l_s[jadro]))
+        a_loc, b_loc = float(np.median(a_s[jadro])), float(np.median(b_s[jadro]))
+        if float(np.hypot(a_loc - 128.0, b_loc - 128.0)) > 25.0:
+            continue  # barevná plocha
+        papir = ((1.0 - _hladky_krok(np.hypot(a_s - a_loc, b_s - b_loc), 7.0, 15.0))
+                 * (1.0 - _hladky_krok(np.abs(l_loc - l_s), 10.0, 24.0))
+                 * (1.0 - _hladky_krok(textura, 3.0, 8.0)))
+        podil_papiru = float(np.mean(papir[oblast] > 0.5))
+        if podil_papiru < 0.35 or float(np.mean(tenke[oblast] > 25.0)) < 0.004:
+            continue  # bez textu na podkladu (fotografie) se nic nemění
+        # celý uzavřený podklad (i okolí písma); text na něm vyčistí běžná cesta
+        rozsirena = cv2.dilate(oblast.astype(np.uint8), cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (2 * kt + 1, 2 * kt + 1))) > 0
+        vaha[rozsirena] = 1.0
+    if not np.any(vaha > 0):
+        return maska
+    vaha = cv2.resize(cv2.GaussianBlur(vaha, (0, 0), 1.5), (sirka, vyska),
+                      interpolation=cv2.INTER_LINEAR)
+    return maska * (1.0 - np.clip(vaha, 0.0, 1.0))
+
+
+def zjisti_okrajove_steny(l_ch: np.ndarray) -> np.ndarray | None:
+    """Najde tmavé jednolité plochy navazující na okraj snímku (stín či pozadí skeneru).
+
+    Typicky černý pruh při hraně, utržený cíp mimo list nebo stín při hřbetu. Plocha musí
+    být tmavá, hladká (bez textury fotografie) a menší než ~12 % stránky. Vrací měkkou
+    masku v plném rozlišení, nebo None. Tuto masku čtenář nahradí barvou papíru.
+    """
+    vyska, sirka = l_ch.shape
+    mensi = min(1.0, 600.0 / max(vyska, sirka))
+    l_s = cv2.GaussianBlur(cv2.resize(l_ch.astype(np.float32), None, fx=mensi, fy=mensi,
+                                      interpolation=cv2.INTER_AREA), (0, 0), 1.2)
+    papir = float(np.percentile(l_s, 60))
+    if papir < 130.0:
+        return None  # celá stránka je tmavá (deska), nic k odstranění
+    tmave = (l_s < min(0.40 * papir, 95.0)).astype(np.uint8)
+    pocet, lab, st, _ = cv2.connectedComponentsWithStats(tmave, connectivity=8)
+    h, w = tmave.shape
+    maska = np.zeros_like(tmave)
+    for i in range(1, pocet):
+        x, y, bw, bh, plocha = st[i]
+        if not (x == 0 or y == 0 or x + bw >= w or y + bh >= h):
+            continue
+        if plocha < 0.0015 * h * w or plocha > 0.12 * h * w:
+            continue
+        oblast = lab == i
+        jadro = cv2.erode(oblast.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2) > 0
+        vzorek = l_s[jadro] if np.any(jadro) else l_s[oblast]
+        if float(np.std(vzorek)) > 12.0:  # fotografie či tmavý tisk mají texturu, stín je hladký
+            continue
+        maska[oblast] = 1
+    if not np.any(maska):
+        return None
+    k = max(3, int(round(0.012 * w))) | 1  # polostín na okraji stínu
+    jadro_stinu = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+    rozsirena = cv2.dilate(maska, jadro_stinu)
+    rozsirena = rozsirena & (l_s < 0.9 * papir).astype(np.uint8)
+    rozsirena = np.maximum(rozsirena, maska)
+    mekka = cv2.GaussianBlur(rozsirena.astype(np.float32), (0, 0), 1.5)
+    return np.clip(cv2.resize(mekka, (sirka, vyska), interpolation=cv2.INTER_LINEAR), 0.0, 1.0)
+
+
+def je_deska_nebo_tmava_strana(img_bgr: np.ndarray) -> bool:
+    """Rozpozná desky a jiné převážně tmavé či barevné strany (látka, kůže, zlacený titul).
+
+    Takovou stranu čištění „na papír“ zničí (bílé svatozáře kolem písma, šedá látka).
+    Papír = světlá nenasycená plocha; když jí je méně než ~15 % strany, jde o desku.
+    """
+    vyska, sirka = img_bgr.shape[:2]
+    mensi = min(1.0, 400.0 / max(vyska, sirka))
+    male = cv2.resize(img_bgr, None, fx=mensi, fy=mensi, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(male, cv2.COLOR_BGR2LAB).astype(np.float32)
+    jas = lab[..., 0]
+    chroma = np.hypot(lab[..., 1] - 128.0, lab[..., 2] - 128.0)
+    p50, p90 = (float(v) for v in np.percentile(jas, (50, 90)))
+    # a) nikde žádný světlý papír (tmavá látka či kůže, i když málo sytá)
+    if p90 < 165.0 and p50 < 150.0:
+        return True
+    # b) sytě barevná plocha a téměř žádný světlý nenasycený papír
+    papirove = (jas >= 170.0) & (chroma < 30.0)
+    return float(papirove.mean()) < 0.15 and float(np.median(chroma)) > 25.0
+
+
+def _vymen_za_papir(lab: np.ndarray, maska: np.ndarray, l_papiru: float) -> None:
+    """Nahradí pixely masky (L, a, b) neutrálním papírem, polostín plynule."""
+    m = maska[..., None]
+    cil = np.array([l_papiru, 128.0, 128.0], np.float32)
+    lab[:] = lab * (1.0 - m) + cil * m
+
+
 def _cerny_bod_textu(l_normalizovane: np.ndarray, maska_ilustraci: np.ndarray) -> float:
     """Černý bod (0–1) pro kontrastní křivku textu.
 
@@ -627,6 +849,8 @@ def vycisti_stranku_komplet(
     povolit_deskew: bool = True,
     zachovat_barvy: bool = True,
     dpi: float | None = None,
+    rozpoznat_desky: bool = True,
+    odstranit_steny: bool = True,
 ) -> tuple[np.ndarray, dict]:
     """Kompletní zpracování jednoho samostatného listu.
 
@@ -642,9 +866,17 @@ def vycisti_stranku_komplet(
     meritko = meritko_podle_dpi(dpi)
     velikost_jadra = max(3, int(round(velikost_jadra * meritko)))
 
+    if rozpoznat_desky and je_deska_nebo_tmava_strana(img_bgr):
+        return img_bgr, {"dpi_cisteni": round(float(dpi)), "deska": 1.0,
+                         "uhel_deskew": 0.0, "podil_ilustraci_procenta": 0.0}
+
     lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    steny = zjisti_okrajove_steny(lab[..., 0]) if odstranit_steny else None
+    if steny is not None:
+        okolni = lab[..., 0][steny < 0.01]
+        _vymen_za_papir(lab, steny, float(np.percentile(okolni, 60)) if okolni.size else 235.0)
     l_ch, a_ch, b_ch = cv2.split(lab)
-    l_ch_uint8 = l_ch.astype(np.uint8)
+    l_ch_uint8 = np.clip(l_ch, 0, 255).astype(np.uint8)
 
     maska_ilustraci = np.maximum(
         vytvor_masku_ilustraci(l_ch_uint8, meritko=meritko),
@@ -660,6 +892,15 @@ def vycisti_stranku_komplet(
         posun_a = np.median(a_ch) - 128.0
         posun_b = np.median(b_ch) - 128.0
         prumerny_jas_papiru = np.median(l_ch)
+
+    # Papír uvnitř chráněných ploch se čistí jako zbytek stránky (zbývá chráněný obsah)
+    maska_ilustraci = vyjmi_papir_z_ochrany(
+        maska_ilustraci, l_ch, a_ch, b_ch,
+        float(prumerny_jas_papiru), 128.0 + float(posun_a), 128.0 + float(posun_b),
+    )
+
+    maska_ilustraci = vyjmi_lokalni_papir(
+        maska_ilustraci, l_ch, a_ch, b_ch, float(prumerny_jas_papiru))
 
     if zachovat_barvy:
         vaha_korekce_barev = (1.0 - maska_ilustraci) * sila_odzlouteni
@@ -725,9 +966,12 @@ def vycisti_stranku_komplet(
         a_ilu = b_ilu = np.full_like(l_ch, 128.0)
 
     w_text = 1.0 - maska_ilustraci
+    # Barva okrajových pixelů (přechod ilustrace/papír, okraj písma) se bere převážně
+    # z vyčištěné varianty, jinak by kolem písma zůstal žlutý svit.
+    maska_barvy_ilu = _hladky_krok(maska_ilustraci, 0.35, 0.85)
     l_final = l_ostry_text * w_text + l_ilu * maska_ilustraci
-    a_final = a_korigovane * w_text + a_ilu * maska_ilustraci
-    b_final = b_korigovane * w_text + b_ilu * maska_ilustraci
+    a_final = a_korigovane * (1.0 - maska_barvy_ilu) + a_ilu * maska_barvy_ilu
+    b_final = b_korigovane * (1.0 - maska_barvy_ilu) + b_ilu * maska_barvy_ilu
 
     vysledek_lab = cv2.merge([
         np.clip(l_final, 0, 255),
@@ -823,12 +1067,13 @@ def _otevri_a_over_obrazek(im: Image.Image, cesta_obrazku: str, index_snimku: in
 
 def _zmenseni_podle_limitu(im: Image.Image) -> Image.Image:
     """Zmenší obrázek nad MAX_PIXELU_NA_STRANKU (16bitové režimy se zmenšují až v OpenCV)."""
-    pocet_px = im.size[0] * im.size[1]
+    sirka, vyska = im.size
+    pocet_px = sirka * vyska
     if pocet_px <= MAX_PIXELU_NA_STRANKU or im.mode in _PIL_16BIT:
         return im
     korekce = (MAX_PIXELU_NA_STRANKU / pocet_px) ** 0.5
-    nova_w = max(MIN_ROZMER_STRANKY_PX, int(round(im.size[0] * korekce)))
-    nova_h = max(MIN_ROZMER_STRANKY_PX, int(round(im.size[1] * korekce)))
+    nova_w = max(MIN_ROZMER_STRANKY_PX, int(round(sirka * korekce)))
+    nova_h = max(MIN_ROZMER_STRANKY_PX, int(round(vyska * korekce)))
     prusvitny = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
     if im.mode not in ("L", "RGB", "RGBA"):
         im = im.convert("RGBA" if prusvitny else "RGB")
@@ -1208,6 +1453,37 @@ def najdi_rohy_listu(img_bgr):
     return rohy
 
 
+def narovnej_podle_rohu(img_bgr, rohy_norm):
+    """Vyřízne a narovná list podle čtyř ručně zadaných rohů (souřadnice 0–1 vůči snímku).
+
+    Pořadí kliknutí nehraje roli, rohy se seřadí. Při nesmyslném čtyřúhelníku
+    (téměř nulová plocha, protnuté strany) vrací vstup beze změny.
+    """
+    h, w = img_bgr.shape[:2]
+    try:
+        rohy = np.array([[float(x) * (w - 1), float(y) * (h - 1)] for x, y in rohy_norm],
+                        np.float32)
+    except (TypeError, ValueError):
+        return img_bgr
+    if rohy.shape != (4, 2) or not np.all(np.isfinite(rohy)):
+        return img_bgr
+    rohy = _seradit_rohy(rohy)
+    if abs(cv2.contourArea(rohy.reshape(-1, 1, 2))) < 0.02 * w * h \
+            or not cv2.isContourConvex(rohy.reshape(-1, 1, 2).astype(np.float32)):
+        return img_bgr
+    sirka = int(round(max(np.linalg.norm(rohy[1] - rohy[0]), np.linalg.norm(rohy[2] - rohy[3]))))
+    vyska = int(round(max(np.linalg.norm(rohy[3] - rohy[0]), np.linalg.norm(rohy[2] - rohy[1]))))
+    if sirka < MIN_ROZMER_STRANKY_PX or vyska < MIN_ROZMER_STRANKY_PX:
+        return img_bgr
+    if sirka * vyska > MAX_PIXELU_NA_STRANKU:
+        k = (MAX_PIXELU_NA_STRANKU / float(sirka * vyska)) ** 0.5
+        sirka, vyska = max(1, int(sirka * k)), max(1, int(vyska * k))
+    cil = np.array([[0, 0], [sirka - 1, 0], [sirka - 1, vyska - 1], [0, vyska - 1]], np.float32)
+    m = cv2.getPerspectiveTransform(rohy, cil)
+    return cv2.warpPerspective(img_bgr, m, (sirka, vyska), flags=cv2.INTER_CUBIC,
+                               borderMode=cv2.BORDER_REPLICATE)
+
+
 def narovnej_perspektivu(img_bgr, min_odchylka=0.012):
     """Narovná list vyfocený pod úhlem do obdélníku; bez jasných rohů vrací vstup."""
     h, w = img_bgr.shape[:2]
@@ -1462,16 +1738,19 @@ def priprav_listy(
     orez_okraju: bool = False,
     otocit: int = 0,
     narovnat: bool = False,
+    rohy: list | None = None,
 ) -> list[tuple[str, np.ndarray]]:
     """Otočí, oříznutí okrajů a případně rozdělí sken na jednotlivé listy.
 
     Použití ve stejném pořadí v exportu i v náhledu, aby si odpovídaly.
+    rohy: čtyři rohy listu [[x, y], ...] (0–1 vůči otočenému snímku), zadané ručně.
     narovnat: u fotografovaných stran narovná perspektivu (rohy listu) a po rozdělení
     i zakřivené či natočené řádky (prohnutí u vazby).
     """
     img = otoc_obrazek(img_bgr, otocit)
-    img = odstran_bile_okraje(img)
-    if narovnat:
+    # ručně zadané rohy listu mají přednost před automatikou
+    img = narovnej_podle_rohu(img, rohy) if rohy else odstran_bile_okraje(img)
+    if narovnat and not rohy:
         try:
             img, _ = narovnej_perspektivu(img)
         except (cv2.error, ValueError, MemoryError):  # nosec B110
@@ -1579,7 +1858,8 @@ def nacti_miniaturu(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", Image.DecompressionBombWarning)
         with Image.open(cesta) as im:
-            if im.size[0] * im.size[1] > MAX_PIXELU_NACTENI:
+            sirka_im, vyska_im = im.size
+            if sirka_im * vyska_im > MAX_PIXELU_NACTENI:
                 raise ValueError("Obrázek je příliš velký pro vytvoření miniatury.")
             if getattr(im, "n_frames", 1) > 1:
                 im.seek(index)
@@ -1673,6 +1953,7 @@ def _zpracuj_jednu_polozku(
             orez_okraju=orez_okraju,
             otocit=vyjimka.get("otocit", 0),
             narovnat=narovnat_foto and not vyjimka.get("original"),
+            rohy=vyjimka.get("rohy"),
         )
         byla_dvoustrana = 1 if len(listy) > 1 else 0
 
@@ -1878,9 +2159,8 @@ def _zapis_atomicky(vystupni_pdf: str, zapis: Callable) -> None:
         with os.fdopen(fd_temp, "wb") as f_out:
             zapis(f_out)
         os.replace(temp_cesta, vystupni_pdf)
-    except BaseException:  # i Ctrl+C: dočasný soubor nesmí zůstat na disku
-        if os.path.exists(temp_cesta):
-            os.remove(temp_cesta)
+    except BaseException:  # i Ctrl+C: dočasný soubor nesmí zůstat na disku; vždy se znovu vyhodí
+        Path(temp_cesta).unlink(missing_ok=True)
         raise
 
 
